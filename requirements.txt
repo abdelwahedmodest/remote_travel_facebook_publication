@@ -1,0 +1,9 @@
+# Client officiel pour l'API Gemini.
+google-genai>=1.0.0
+# Authentification et client de l'API Google Sheets.
+google-api-python-client>=2.100.0
+google-auth>=2.20.0
+# Chargement des paramètres depuis le fichier .env.
+python-dotenv>=1.0.0
+# Requêtes HTTPS vers Unsplash, Facebook Graph et téléchargement photo.
+requests>=2.31.0

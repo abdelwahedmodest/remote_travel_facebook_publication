@@ -1,0 +1,116 @@
+# travel_facebook_publication
+
+Reproduction Python du scénario Make `travel_facebook_publication`. Le pipeline sélectionne un article Google Sheets publié, génère son texte avec Gemini, recherche et télécharge une photo Unsplash, publie un post photo sur une Page Facebook puis marque la colonne H comme partagée.
+
+> **Attention :** `python main.py` et `./setup.sh run` effectuent de vrais appels API. Ils peuvent publier publiquement sur Facebook et modifier Google Sheets. Testez d'abord avec le mode mock.
+
+## Architecture
+
+| Fichier | Module Make | Fonction |
+| --- | --- | --- |
+| `modules/01_filter_sheets_rows.py` | `google-sheets:filterRows` (ID 1) | Lit A:Z, filtre les articles et retourne A:H plus `__ROW_NUMBER__`. |
+| `modules/02_generate_facebook_post_gemini.py` | `gemini-ai:createACompletionGeminiPro` (ID 2) | Génère et valide un post français de 60 à 110 mots avec exactement trois hashtags. |
+| `modules/03_get_unsplash_photo.py` | `unsplash:getRandomPhoto` (ID 3) | Recherche une photo paysage avec `"{destination} landscape"`. |
+| `modules/04_download_unsplash_photo.py` | `http:DownloadFile` (ID 5) | Télécharge l'image en mémoire sous le nom `{photo_id}.jpg`. |
+| `modules/05_publish_facebook_photo_post.py` | `facebook-pages:CreatePostWithPhotos` (ID 4) | Publie le binaire et le message sur la Page Facebook. |
+| `modules/06_publish_other_facebook_pages.py` | Publication Graph API | Publie le même texte, le lien et le binaire photo en mémoire sur les Pages secondaires. |
+| `modules/07_update_sheets_row.py` | `google-sheets:updateRow` (ID 6) | Écrit `oui` uniquement en colonne H après toutes les publications activées. |
+| `main.py` | Orchestrateur | Enchaîne les modules; les échecs de Pages secondaires sont isolés et résumés. |
+| `scheduler.py` | Planificateur | Relance le pipeline à intervalle configurable et poursuit après les erreurs. |
+| `modules/common.py` | Configuration partagée | Charge `.env`, valide les paramètres et configure Google Sheets. |
+
+Le filtre garde les lignes dont F vaut exactement `Publié`, dont G n'est pas vide et dont H ne vaut pas exactement `oui`. La recherche se fait dans l'ordre des lignes et est limitée à une ligne, comme dans le blueprint. Après la Page principale, le pipeline publie sur les Pages de `facebook_pages.json`, en excluant la Page configurée par `FACEBOOK_PAGE_ID`, la Page `260926148110006` et la Page `114196800045678` (*Why autosar*). Le même binaire photo téléchargé à l'étape 04 est réutilisé. Un échec est journalisé par Page et n'empêche pas les tentatives suivantes. Si une Page secondaire échoue, la colonne H n'est pas modifiée afin que la ligne ne soit pas déclarée entièrement publiée; les Pages déjà réussies pourront donc recevoir un doublon lors d'une nouvelle tentative.
+
+## Configuration des accès
+
+1. Copiez `.env.example` vers `.env` si nécessaire; le fichier `.env` fourni contient déjà des placeholders. Remplacez les valeurs `VOTRE_...` avant une exécution réelle. `.env` est ignoré par Git.
+2. **Google Sheets** : créez un projet dans Google Cloud Console, activez l'API Google Sheets et choisissez une méthode d'authentification :
+   - **Compte de service** (recommandé pour une automatisation) : créez un compte de service, téléchargez sa clé JSON et placez-la dans un emplacement local protégé. Renseignez `GOOGLE_SERVICE_ACCOUNT_FILE` avec son chemin absolu. Partagez le tableur avec l'adresse e-mail du compte de service en lui accordant le droit de modification.
+   - **OAuth2** : renseignez `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` et `GOOGLE_OAUTH_REFRESH_TOKEN`; le jeton doit avoir la portée `https://www.googleapis.com/auth/spreadsheets`. `GOOGLE_OAUTH_TOKEN_URI` garde l'URL standard Google. Le classeur et l'onglet sont configurés par `GOOGLE_SPREADSHEET_ID` et `GOOGLE_SHEET_NAME`.
+3. **Gemini** : créez une clé API dans Google AI Studio et renseignez `GEMINI_API_KEY`. Le modèle demandé par le blueprint est `gemini-3.5-flash-lite`; vérifiez qu'il est disponible pour votre projet et votre compte.
+4. **Unsplash** : créez une application dans Unsplash Developers et renseignez sa clé d'accès dans `UNSPLASH_ACCESS_KEY`. Respectez les conditions d'utilisation et les exigences d'attribution Unsplash applicables à votre usage.
+5. **Facebook** : créez/configurez une application Meta, ajoutez l'accès aux Pages et demandez les permissions requises pour votre cas d'usage, notamment `pages_manage_posts` et, selon les opérations et la configuration de l'application, `pages_read_engagement`. Un administrateur de Page doit autoriser l'application et disposer des tâches de Page nécessaires.
+   - Obtenez un jeton utilisateur via le flux OAuth Meta avec les permissions approuvées.
+   - Échangez le jeton utilisateur de courte durée contre un jeton utilisateur longue durée avec le point d'accès officiel `GET /oauth/access_token` (paramètres `grant_type=fb_exchange_token`, `client_id`, `client_secret`, `fb_exchange_token`). Faites cet échange côté serveur et ne publiez jamais le secret client.
+   - Utilisez ensuite le jeton utilisateur longue durée pour interroger `GET /me/accounts` et récupérer le jeton de la Page correspondant à l'identifiant `260926148110006`. Renseignez ce jeton dans `FACEBOOK_PAGE_ACCESS_TOKEN` et l'identifiant dans `FACEBOOK_PAGE_ID`.
+   - Les durées, permissions disponibles et exigences de vérification Meta varient selon l'application et peuvent changer. Vérifiez les informations dans Meta for Developers; un jeton dit longue durée n'est pas nécessairement permanent. Renouvelez-le et stockez-le de façon sécurisée.
+   - `FACEBOOK_GRAPH_API_VERSION` est configurable. Vérifiez dans la documentation Meta la version prise en charge par votre application avant la mise en production.
+   - Pour les Pages secondaires, copiez `facebook_pages.example.json` vers `facebook_pages.json` et renseignez chaque entrée avec `id` (ou `page_id`), `name` et `access_token` (ou `page_access_token`). Le fichier local est ignoré par Git. Ne partagez pas ce fichier, car il contient des jetons.
+   - `FACEBOOK_OTHER_PAGES_DELAY_SECONDS` définit la pause entre les envois (2 secondes par défaut). Utilisez `--skip-other-pages` pour désactiver cette étape ponctuellement.
+6. **Planificateur** : `CRON_INTERVAL_MINUTES` définit l'intervalle entre les démarrages (`20` minutes par défaut). Après modification dans `.env`, redémarrez `scheduler.py` pour appliquer la nouvelle valeur.
+
+Ne partagez pas `.env`, les clés JSON de compte de service ni les jetons d'accès. N'ajoutez jamais ces valeurs au dépôt.
+
+## Installation et exécution
+
+Prérequis : Python 3.10 à 3.14 et Bash. Sur Windows, lancez le fichier via Git Bash ou WSL. Le script choisit un interpréteur compatible disponible et recrée `.venv` s'il utilise une version non prise en charge. Pour imposer un interpréteur, définissez `PYTHON` avant de lancer le script.
+
+```bash
+./setup.sh run
+```
+
+Le script crée `.venv` si nécessaire, installe `requirements.txt` et exécute le pipeline réel. Équivalent après installation :
+
+```bash
+python main.py
+```
+
+Pour interrompre brièvement le pipeline et inspecter chaque étape :
+
+```bash
+.venv/bin/python main.py --step-by-step
+```
+
+Sous Windows/Git Bash, l'exécutable de l'environnement se trouve dans `.venv/Scripts/python.exe`.
+
+### Planification continue
+
+`scheduler.py` lance immédiatement un cycle, puis relance le pipeline selon `CRON_INTERVAL_MINUTES`. Les cycles ne se chevauchent pas; si un cycle dépasse l'intervalle, les passages manqués sont ignorés. Une erreur de pipeline est journalisée sans arrêter le planificateur. `Ctrl+C` l'arrête proprement.
+
+```bash
+# Windows
+.venv\Scripts\python.exe scheduler.py
+
+# Linux, macOS, Git Bash ou WSL
+.venv/bin/python scheduler.py
+.venv/bin/python scheduler.py --mock
+.venv/bin/python scheduler.py --skip-other-pages
+```
+
+Pour le laisser tourner en arrière-plan :
+
+```bash
+# Linux, macOS, Git Bash ou WSL
+nohup .venv/bin/python scheduler.py > scheduler.log 2>&1 &
+
+# Windows PowerShell
+Start-Process -FilePath ".\.venv\Scripts\python.exe" `
+  -ArgumentList @("scheduler.py", "--skip-other-pages") `
+  -WorkingDirectory (Get-Location) `
+  -RedirectStandardOutput "scheduler.log" `
+  -RedirectStandardError "scheduler-error.log" `
+  -WindowStyle Hidden
+```
+
+Ajoutez `--mock` ou `--skip-other-pages` aux arguments pour ces modes. Les journaux `scheduler*.log` sont ignorés par Git.
+
+## Tests sans effets de bord
+
+Le mode mock utilise des données locales et n'appelle aucune API, ne publie rien et ne modifie pas le tableur.
+
+```bash
+./setup.sh mock
+./setup.sh test-module 1
+./setup.sh test-module 02_generate_facebook_post_gemini
+```
+
+Après installation, les commandes équivalentes sont :
+
+```bash
+python main.py --mock
+python main.py --module 3 --mock
+python main.py --module 06_publish_other_facebook_pages --mock
+python main.py --module 07 --mock
+```
+
+Le sélecteur accepte un numéro de module (`1` à `7`) ou une partie du nom du fichier. Le test individuel démarre avec des entrées de démonstration correspondant à l'étape sélectionnée; il ne vérifie donc pas les clés ou permissions des services réels. Une exécution isolée sans `--mock` est volontairement refusée : les effets réels doivent suivre le pipeline complet, dans l'ordre.

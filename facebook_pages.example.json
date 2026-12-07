@@ -1,0 +1,7 @@
+[
+  {
+    "id": "PAGE_ID",
+    "name": "Nom de la Page",
+    "access_token": "PAGE_ACCESS_TOKEN"
+  }
+]

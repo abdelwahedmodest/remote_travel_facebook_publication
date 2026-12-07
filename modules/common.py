@@ -1,0 +1,146 @@
+"""Configuration partagée, validation et accès aux services externes."""
+
+# Les annotations différées évitent d'évaluer les types au chargement du module.
+from __future__ import annotations
+
+# Le chargeur d'environnement permet de lire les paramètres du fichier .env.
+from dotenv import load_dotenv
+# Les fonctions de journalisation fournissent des messages cohérents dans les modules.
+import logging
+# Les variables d'environnement donnent accès aux identifiants sans les coder en dur.
+import os
+# Le type dataclass rassemble les paramètres de l'application.
+from dataclasses import dataclass
+from typing import Any
+# Le module charge les variables du fichier .env si celui-ci existe.
+load_dotenv()
+
+# Les portées autorisent la lecture et la modification des cellules Google Sheets.
+GOOGLE_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
+
+
+# Cette classe centralise toutes les valeurs configurables du projet.
+@dataclass(frozen=True)
+class Settings:
+    # Cette propriété contient l'identifiant du tableur utilisé par le scénario.
+    spreadsheet_id: str = os.getenv("GOOGLE_SPREADSHEET_ID", "")
+    # Cette propriété contient le nom de l'onglet contenant les articles.
+    sheet_name: str = os.getenv("GOOGLE_SHEET_NAME", "Articles")
+    # Cette propriété contient l'identifiant de la Page Facebook cible.
+    facebook_page_id: str = os.getenv("FACEBOOK_PAGE_ID", "260926148110006")
+    # Cette propriété contient le jeton d'accès de la Page Facebook.
+    facebook_page_access_token: str = os.getenv("FACEBOOK_PAGE_ACCESS_TOKEN", "")
+    # Cette propriété définit le délai entre deux publications sur les Pages secondaires.
+    facebook_other_pages_delay_seconds: float = float(
+        os.getenv("FACEBOOK_OTHER_PAGES_DELAY_SECONDS", "2")
+    )
+    # Cette propriété contient la version configurable de l'API Graph.
+    facebook_graph_api_version: str = os.getenv("FACEBOOK_GRAPH_API_VERSION", "v22.0")
+    # Cette propriété contient la clé du service Gemini.
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    # Cette propriété contient la clé d'accès Unsplash.
+    unsplash_access_key: str = os.getenv("UNSPLASH_ACCESS_KEY", "")
+    # Cette propriété contient le chemin de fichier du compte de service Google.
+    google_service_account_file: str = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "")
+    # Cette propriété contient l'identifiant client OAuth2 Google.
+    google_oauth_client_id: str = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+    # Cette propriété contient le secret client OAuth2 Google.
+    google_oauth_client_secret: str = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+    # Cette propriété contient le jeton de rafraîchissement OAuth2 Google.
+    google_oauth_refresh_token: str = os.getenv("GOOGLE_OAUTH_REFRESH_TOKEN", "")
+    # Cette propriété contient l'URL de jeton OAuth2 Google.
+    google_oauth_token_uri: str = os.getenv("GOOGLE_OAUTH_TOKEN_URI", "https://oauth2.googleapis.com/token")
+
+
+# Cette fonction transforme les valeurs d'exemple en une erreur lisible avant tout appel réel.
+def require_config_value(value: str, name: str) -> str:
+    # Cette condition repère les valeurs vides et les exemples non remplacés.
+    if not value or "VOTRE_" in value or "YOUR_" in value or value.startswith("<"):
+        # L'erreur identifie précisément la variable à configurer dans .env.
+        raise ValueError(f"La variable {name} est absente ou contient encore son placeholder dans .env.")
+    # La valeur est retournée une fois sa configuration vérifiée.
+    return value
+
+
+# Cette fonction enrichit les erreurs HTTP Graph avec le message Meta sans exposer le jeton.
+def raise_for_graph_api_error(response: Any) -> None:
+    import requests
+
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as error:
+        try:
+            response_body = response.json()
+        except ValueError:
+            response_body = {}
+        graph_error = response_body.get("error", {}) if isinstance(response_body, dict) else {}
+        if isinstance(graph_error, dict):
+            details = [
+                f"{key}={graph_error[key]}"
+                for key in ("message", "type", "code", "error_subcode", "fbtrace_id")
+                if graph_error.get(key) is not None
+            ]
+        else:
+            details = []
+        if details:
+            raise requests.HTTPError(
+                f"{error}; erreur Graph API Meta : {', '.join(details)}",
+                response=response,
+                request=error.request,
+            ) from error
+        raise
+
+
+# Cette fonction choisit l'authentification Google par compte de service ou OAuth2.
+def build_google_sheets_service(settings: Settings):
+    # Ces imports sont locaux pour que les tests mockés n'exigent pas de créer de client Google.
+    from googleapiclient.discovery import build
+    # Ce test privilégie le compte de service si un chemin non placeholder est renseigné.
+    service_account_file = settings.google_service_account_file
+    # Le chemin d'exemple dans .env ne doit pas être pris pour un identifiant valide.
+    has_service_account_path = bool(service_account_file) and "VOTRE_" not in service_account_file and not service_account_file.startswith("CHEMIN_")
+    # Un chemin explicitement configuré mais inexistant est signalé sans basculer silencieusement vers OAuth.
+    if has_service_account_path and not os.path.isfile(service_account_file):
+        # L'erreur nomme le paramètre à corriger sans exposer de secret.
+        raise FileNotFoundError(f"Fichier de compte de service introuvable : {service_account_file}")
+    # Ce test choisit le compte de service lorsque son fichier JSON est présent.
+    if has_service_account_path:
+        # Cette importation charge les identifiants du compte de service.
+        from google.oauth2 import service_account
+        # Les identifiants obtiennent les droits Sheets demandés par ce projet.
+        credentials = service_account.Credentials.from_service_account_file(
+            service_account_file,
+            scopes=GOOGLE_SCOPES,
+        )
+    # Cette branche utilise OAuth2 si aucune clé de compte de service exploitable n'est fournie.
+    else:
+        # Cette liste contient les paramètres OAuth2 requis pour renouveler un jeton.
+        # Chaque valeur OAuth est vérifiée pour ignorer les placeholders .env.
+        oauth_values = (
+            require_config_value(settings.google_oauth_client_id, "GOOGLE_OAUTH_CLIENT_ID"),
+            require_config_value(settings.google_oauth_client_secret, "GOOGLE_OAUTH_CLIENT_SECRET"),
+            require_config_value(settings.google_oauth_refresh_token, "GOOGLE_OAUTH_REFRESH_TOKEN"),
+        )
+        # L'absence de fichier et de paramètres OAuth signale une configuration incomplète.
+        # Les valeurs déjà validées sont réutilisées lors de la création des identifiants.
+        # Cette importation construit des identifiants Google à partir du jeton de rafraîchissement.
+        from google.oauth2.credentials import Credentials
+        # Les identifiants OAuth2 sont limités à l'API Sheets configurée plus haut.
+        credentials = Credentials(
+            token=None,
+            refresh_token=settings.google_oauth_refresh_token,
+            token_uri=settings.google_oauth_token_uri,
+            client_id=oauth_values[0],
+            client_secret=oauth_values[1],
+            scopes=GOOGLE_SCOPES,
+        )
+    # La découverte crée le client API Sheets sans journaliser les identifiants.
+    return build("sheets", "v4", credentials=credentials, cache_discovery=False)
+
+
+# Cette fonction retourne un logger portant le nom du module appelant.
+def get_logger(name: str) -> logging.Logger:
+    # Le format inclut l'heure, le niveau et le nom du module pour faciliter le suivi.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+    # Le logger retourné utilise la configuration commune.
+    return logging.getLogger(name)

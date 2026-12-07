@@ -1,0 +1,156 @@
+"""Génération du texte Facebook en français avec Gemini."""
+
+# Les annotations différées simplifient l'annotation du dictionnaire reçu.
+from __future__ import annotations
+
+# Le type Mapping accepte les dictionnaires issus de la feuille Google.
+from typing import Mapping, Any
+# Les expressions régulières valident les hashtags et les points clés.
+import re
+# Les utilitaires communs fournissent la configuration, le logger et la validation.
+from modules.common import Settings, get_logger, require_config_value
+
+# Ce logger identifie les messages de génération de contenu.
+logger = get_logger(__name__)
+# Cette constante reprend les consignes système du blueprint Make en français.
+SYSTEM_INSTRUCTION = """Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes en français.
+Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint.
+
+Règles strictes à respecter :
+- Rédige uniquement en français naturel, clair et dynamique.
+- N'utilise aucune syntaxe Markdown, sauf le préfixe exact "- " obligatoire pour les 3 points-clés. Pas d'astérisques **, de titres # ni de guillemets autour du post.
+- N'inclus AUCUNE URL ni lien dans le texte (le lien sera ajouté séparément dans le champ du post Facebook).
+- Structure le post en 4 parties :
+  1. Une accroche en deux lignes, chacune formant une phrase complète et percutante, avec 1 emoji pertinent.
+  2. Exactement 3 points-clés, chacun sur sa propre ligne. Chaque ligne commence littéralement par le préfixe exact "- " (tiret ASCII suivi d'une espace), puis un emoji (✔️ ou 👉) et le texte. Aucune autre ligne du post ne commence par "- ".
+  3. Un appel à l'action clair invitant à lire l'article via le lien ci-dessous, suivi d'une phrase de conclusion.
+  4. Exactement 3 hashtags pertinents en fin de post.
+- Longueur totale : entre 60 et 110 mots maximum; vise 90 à 100 mots pour garder une marge.
+- Pour atteindre la longueur cible, vise 20 à 24 mots pour l'accroche, 10 à 12 mots par point clé et 35 à 40 mots pour l'appel à l'action et la conclusion.
+- Renvoie uniquement le texte final du post Facebook, sans introduction ni commentaire."""
+
+
+# Cette fonction vérifie les contraintes minimales avant de transmettre le texte à Facebook.
+def _validate_post(text: str) -> str:
+    # Les espaces de début et de fin ne doivent pas apparaître dans le texte publié.
+    post = text.strip()
+    # Le nombre de mots est évalué sur les espaces afin de respecter la limite du blueprint.
+    word_count = len(post.split())
+    # Les hashtags sont comptés sous la forme habituelle d'un mot commençant par #.
+    hashtags = re.findall(r"(?<!\w)#[\w-]+", post)
+    # Le contrôle d'URL empêche un lien intégré au texte de Gemini.
+    has_url = "http://" in post.lower() or "https://" in post.lower() or "www." in post.lower()
+    # Les points-clés doivent être les seules lignes en tiret et contenir du texte.
+    key_point_lines = [line for line in post.splitlines() if line.startswith("- ")]
+    key_points = [line for line in key_point_lines if line[2:].strip()]
+    # La dernière ligne doit être composée exactement des trois hashtags.
+    hashtags_at_end = bool(
+        post.splitlines()
+        and re.fullmatch(r"#[\w-]+\s+#[\w-]+\s+#[\w-]+", post.splitlines()[-1])
+    )
+    # Les marqueurs Markdown les plus fréquents sont interdits dans le texte généré.
+    has_markdown = "**" in post or "```" in post
+    # Ces conditions bloquent un résultat qui violerait les consignes de publication.
+    if (
+        not 60 <= word_count <= 110
+        or len(hashtags) != 3
+        or len(key_point_lines) != 3
+        or len(key_points) != 3
+        or not hashtags_at_end
+        or has_url
+        or has_markdown
+    ):
+        # Cette erreur explicite évite de publier un texte hors contraintes.
+        raise ValueError(
+            f"Le texte Gemini ne respecte pas les contraintes (mots={word_count}, "
+            f"hashtags={len(hashtags)}, points-clés={len(key_points)} "
+            f"(lignes={len(key_point_lines)}), "
+            f"hashtags-en-fin={'oui' if hashtags_at_end else 'non'}, "
+            f"URL={'oui' if has_url else 'non'}, Markdown={'oui' if has_markdown else 'non'})."
+        )
+    # Le texte validé est renvoyé à l'orchestrateur.
+    return post
+
+
+# Cette fonction demande à Gemini un post basé sur le titre D et l'angle éditorial E.
+def generate_facebook_post(
+    row: Mapping[str, Any],
+    settings: Settings | None = None,
+    mock: bool = False,
+) -> str:
+    # Ce logger indique l'article utilisé pour la génération.
+    logger.info("Génération du post pour : %s", row.get("Article title", "(titre absent)"))
+    # Cette branche renvoie un texte local de test qui respecte les contraintes attendues.
+    if mock:
+        # Le contenu fixe évite toute requête Gemini lors d'un test mocké.
+        return _validate_post(
+            "Envie de prendre un grand bol d’air dans les Alpes suisses ? 🏔️\n"
+            "- ✔️ Des panoramas spectaculaires à chaque étape\n"
+            "- ✔️ Des itinéraires pour savourer la montagne à son rythme\n"
+            "- 👉 Des conseils utiles pour préparer une escapade inoubliable\n"
+            "Que vous aimiez les grands espaces ou les découvertes culturelles, ce guide vous aide "
+            "à choisir vos étapes, préparer votre séjour et profiter pleinement de chaque panorama.\n"
+            "Laissez-vous inspirer et découvrez tous les détails dans notre article !\n"
+            "#AlpesSuisses #VoyageNature #Randonnee"
+        )
+    # Les paramètres par défaut sont chargés depuis .env pour un appel réel.
+    settings = settings or Settings()
+    # La clé est vérifiée avant tout envoi de contenu à Gemini.
+    api_key = require_config_value(settings.gemini_api_key, "GEMINI_API_KEY")
+    # Le titre provient de la colonne D (index 3 dans le blueprint).
+    title = str(row.get("Article title", "")).strip()
+    # L'angle éditorial provient de la colonne E (index 4 dans le blueprint).
+    angle = str(row.get("Suggested article angle", "")).strip()
+    # Des entrées absentes rendraient la génération imprécise et sont donc refusées.
+    if not title or not angle:
+        # Cette erreur précise les deux champs nécessaires à Gemini.
+        raise ValueError("Le titre de l'article et son angle éditorial sont obligatoires.")
+    # Le prompt utilisateur reprend le modèle texte indiqué dans le blueprint.
+    prompt = (
+        "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
+        f"Titre de l'article : {title}\n"
+        f"Angle éditorial : {angle}"
+    )
+    # Le client officiel Gemini est importé seulement pour les appels réels.
+    from google import genai
+    # Le client s'authentifie avec la clé fournie par l'utilisateur.
+    client = genai.Client(api_key=api_key)
+    # La configuration transmet l'instruction système et demande une réponse textuelle.
+    config = genai.types.GenerateContentConfig(
+        system_instruction=SYSTEM_INSTRUCTION,
+        response_mime_type="text/plain",
+    )
+    # L'API est appelée avec le modèle exact configuré par le blueprint.
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=prompt,
+        config=config,
+    )
+    # Une réponse vide est signalée au lieu de créer un post incomplet.
+    if not response.text:
+        # Cette erreur empêche de poursuivre avec une génération vide.
+        raise RuntimeError("Gemini n'a renvoyé aucun texte.")
+    # Le contenu généré doit respecter les contraintes avant de continuer le pipeline.
+    try:
+        return _validate_post(response.text)
+    except ValueError as validation_error:
+        # Une seule correction est demandée pour éviter de poursuivre avec un texte invalide.
+        logger.warning("Réponse Gemini hors contraintes; nouvelle tentative : %s", validation_error)
+        retry_response = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=(
+                f"{prompt}\n\n"
+                f"Défaut détecté par le validateur : {validation_error}\n"
+                "Corrige notamment le nombre de points-clés : il en faut exactement 3, "
+                "ni 2 ni 4, chacun sur sa propre ligne commençant par le préfixe exact '- '.\n"
+                "Réécris entièrement le brouillon ci-dessous en respectant toutes les règles. "
+                "Vise 90 à 100 mots, avec une accroche complète sur deux lignes, exactement "
+                "trois points-clés au format demandé, un appel à l'action suivi d'une phrase de conclusion et "
+                "trois hashtags à la fin. N'ajoute aucun fait absent du titre ou de l'angle.\n\n"
+                f"Brouillon à corriger :\n{response.text}"
+            ),
+            config=config,
+        )
+        if not retry_response.text:
+            raise RuntimeError("Gemini n'a renvoyé aucun texte lors de la correction.")
+        return _validate_post(retry_response.text)

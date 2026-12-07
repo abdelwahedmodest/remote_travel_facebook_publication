@@ -1,0 +1,8 @@
+# Ignore les secrets et fichiers d'environnement virtuel créés localement.
+.env
+facebook_pages.json
+scheduler*.log
+.venv/
+venv/
+__pycache__/
+*.py[cod]
