@@ -42,6 +42,10 @@ Le filtre garde les lignes dont F vaut exactement `Publié`, dont G n'est pas vi
 
 Ne partagez pas `.env`, les clés JSON de compte de service ni les jetons d'accès. N'ajoutez jamais ces valeurs au dépôt.
 
+### Exécution planifiée avec GitHub Actions
+
+Le workflow `.github/workflows/scheduled-publication.yml` lance le pipeline réel toutes les 20 minutes sur `master`; il peut aussi être démarré manuellement depuis l'onglet Actions. Avant de l'activer, ajoutez dans **Settings > Secrets and variables > Actions** les secrets `GOOGLE_SPREADSHEET_ID`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`, `GEMINI_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN` et `FACEBOOK_PAGES_JSON`. Ce dernier doit contenir le tableau JSON du fichier local `facebook_pages.json`. Les exécutions Actions publient réellement sur Facebook et mettent à jour Google Sheets.
+
 ## Installation et exécution
 
 Prérequis : Python 3.10 à 3.14 et Bash. Sur Windows, lancez le fichier via Git Bash ou WSL. Le script choisit un interpréteur compatible disponible et recrée `.venv` s'il utilise une version non prise en charge. Pour imposer un interpréteur, définissez `PYTHON` avant de lancer le script.
