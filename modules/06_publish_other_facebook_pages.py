@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Mapping
@@ -11,7 +12,12 @@ from modules.common import Settings, get_logger, raise_for_graph_api_error
 
 logger = get_logger(__name__)
 EXCLUDED_PAGE_IDS = {"260926148110006", "114196800045678"}
-PAGES_FILE = Path(__file__).resolve().parent.parent / "facebook_pages.json"
+PAGES_FILE = Path(
+    os.getenv(
+        "FACEBOOK_PAGES_FILE",
+        str(Path(__file__).resolve().parent.parent / "facebook_pages.json"),
+    )
+)
 
 
 def _read_pages() -> list[Any]:
