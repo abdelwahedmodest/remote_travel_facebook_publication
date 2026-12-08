@@ -1,6 +1,7 @@
 # Ignore les secrets et fichiers d'environnement virtuel créés localement.
 .env
 facebook_pages.json
+gui_config.json
 scheduler*.log
 .venv/
 venv/

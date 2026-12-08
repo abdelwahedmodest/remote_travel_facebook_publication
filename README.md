@@ -60,6 +60,12 @@ Le script crée `.venv` si nécessaire, installe `requirements.txt` et exécute 
 python main.py
 ```
 
+### Interface graphique
+
+Lancez l’interface avec `python launcher_gui.py`. Elle permet de modifier les paramètres utilisés par les étapes, de sauvegarder les réglages non sensibles dans `gui_config.json`, et d’exécuter le pipeline, le planificateur, un test mock d’étape ou la récupération des Pages Facebook. Les champs secrets ne sont pas sauvegardés par l’interface : conservez-les dans `.env`. Le mode mock est activé par défaut ; toute action réelle demande confirmation.
+
+Les chemins du fichier de Pages secondaires et du fichier généré par `updatefacebookpages.py` peuvent être modifiés dans l’interface. Les scripts lisent ces chemins dans `FACEBOOK_PAGES_FILE` et `FACEBOOK_PAGES_OUTPUT_FILE`. Le modèle Gemini est configurable par `GEMINI_MODEL`.
+
 Pour interrompre brièvement le pipeline et inspecter chaque étape :
 
 ```bash

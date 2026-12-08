@@ -4,8 +4,12 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-GRAPH_VERSION = "v21.0"
-OUTPUT_FILE = Path("facebook_pages.json")
+PROJECT_ROOT = Path(__file__).resolve().parent
+load_dotenv(PROJECT_ROOT / ".env")
+GRAPH_VERSION = os.getenv("FACEBOOK_USER_GRAPH_API_VERSION", "v21.0")
+OUTPUT_FILE = Path(
+    os.getenv("FACEBOOK_PAGES_OUTPUT_FILE", str(PROJECT_ROOT / "facebook_pages.json"))
+)
 
 
 def fetch_all_pages(user_token: str) -> list[dict[str, str]]:
@@ -39,7 +43,6 @@ def fetch_all_pages(user_token: str) -> list[dict[str, str]]:
 
 
 if __name__ == "__main__":
-    load_dotenv()
     user_token = os.getenv("FACEBOOK_USER_ACCESS_TOKEN")
     if not user_token:
         raise SystemExit(

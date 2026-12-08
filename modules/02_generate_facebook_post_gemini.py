@@ -7,11 +7,13 @@ from __future__ import annotations
 from typing import Mapping, Any
 # Les expressions régulières valident les hashtags et les points clés.
 import re
+import os
 # Les utilitaires communs fournissent la configuration, le logger et la validation.
 from modules.common import Settings, get_logger, require_config_value
 
 # Ce logger identifie les messages de génération de contenu.
 logger = get_logger(__name__)
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Cette constante reprend les consignes système du blueprint Make en français.
 SYSTEM_INSTRUCTION = """Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes en français.
 Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint.
@@ -122,7 +124,7 @@ def generate_facebook_post(
     )
     # L'API est appelée avec le modèle exact configuré par le blueprint.
     response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model=MODEL,
         contents=prompt,
         config=config,
     )
@@ -137,7 +139,7 @@ def generate_facebook_post(
         # Une seule correction est demandée pour éviter de poursuivre avec un texte invalide.
         logger.warning("Réponse Gemini hors contraintes; nouvelle tentative : %s", validation_error)
         retry_response = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
+            model=MODEL,
             contents=(
                 f"{prompt}\n\n"
                 f"Défaut détecté par le validateur : {validation_error}\n"
