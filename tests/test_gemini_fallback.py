@@ -30,6 +30,20 @@ class GeminiFallbackTests(unittest.TestCase):
         with patch.dict(
             os.environ,
             {
+                "GEMINI_MODELS": "  , ",
+                "GEMINI_MODEL": "  ",
+                "GEMINI_FALLBACK_MODELS": "",
+            },
+            clear=True,
+        ):
+            self.assertEqual(gemini_module._configured_models(), list(gemini_module.DEFAULT_MODELS))
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(gemini_module._configured_models(), list(gemini_module.DEFAULT_MODELS))
+
+        with patch.dict(
+            os.environ,
+            {
                 "GEMINI_MODELS": "",
                 "GEMINI_MODEL": "gemini-3.5-flash-lite",
                 "GEMINI_FALLBACK_MODELS": (
@@ -46,6 +60,33 @@ class GeminiFallbackTests(unittest.TestCase):
                 "GEMINI_MODELS": "custom-primary, custom-fallback",
                 "GEMINI_MODEL": "ignored",
             },
+        ):
+            self.assertEqual(
+                gemini_module._configured_models(),
+                ["custom-primary", "custom-fallback"],
+            )
+
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_MODELS": " custom-primary, , custom-fallback, custom-primary ",
+                "GEMINI_MODEL": "ignored",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                gemini_module._configured_models(),
+                ["custom-primary", "custom-fallback"],
+            )
+
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_MODELS": " ",
+                "GEMINI_MODEL": " custom-primary ",
+                "GEMINI_FALLBACK_MODELS": " custom-fallback, , custom-primary ",
+            },
+            clear=True,
         ):
             self.assertEqual(
                 gemini_module._configured_models(),

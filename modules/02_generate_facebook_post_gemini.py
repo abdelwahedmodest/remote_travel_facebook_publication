@@ -44,16 +44,23 @@ Règles strictes à respecter :
 # Cette fonction lit la chaîne de modèles avec priorité à la configuration explicite.
 def _configured_models() -> list[str]:
     # GEMINI_MODELS remplace les variables de modèle individuel lorsqu'il est défini.
-    configured_models = os.getenv("GEMINI_MODELS", "").strip()
+    configured_models = [
+        model.strip()
+        for model in os.getenv("GEMINI_MODELS", "").split(",")
+        if model.strip()
+    ]
     if configured_models:
-        models = [model.strip() for model in configured_models.split(",") if model.strip()]
+        models = configured_models
     else:
         # Les valeurs par défaut préservent l'ordre demandé tout en autorisant une surcharge.
-        primary = os.getenv("GEMINI_MODEL", DEFAULT_MODELS[0]).strip()
-        fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", ",".join(DEFAULT_MODELS[1:]))
-        models = [primary] + [model.strip() for model in fallbacks.split(",") if model.strip()]
-    if not models or not models[0]:
-        raise ValueError("La configuration GEMINI_MODELS/GEMINI_MODEL doit contenir au moins un modèle.")
+        primary = os.getenv("GEMINI_MODEL", "").strip()
+        fallback_models = [
+            model.strip()
+            for model in os.getenv("GEMINI_FALLBACK_MODELS", "").split(",")
+            if model.strip()
+        ]
+        models = [primary or DEFAULT_MODELS[0]]
+        models.extend(fallback_models or DEFAULT_MODELS[1:])
     # Les doublons n'entraînent pas d'appels répétés pendant une même passe.
     return list(dict.fromkeys(models))
 
