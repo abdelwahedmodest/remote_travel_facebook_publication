@@ -36,6 +36,7 @@ Le filtre garde les lignes dont F vaut exactement `Publié`, dont G n'est pas vi
    - Les durées, permissions disponibles et exigences de vérification Meta varient selon l'application et peuvent changer. Vérifiez les informations dans Meta for Developers; un jeton dit longue durée n'est pas nécessairement permanent. Renouvelez-le et stockez-le de façon sécurisée.
    - `FACEBOOK_GRAPH_API_VERSION` est configurable. Vérifiez dans la documentation Meta la version prise en charge par votre application avant la mise en production.
    - Pour les Pages secondaires, copiez `facebook_pages.example.json` vers `facebook_pages.json` et renseignez chaque entrée avec `id` (ou `page_id`), `name` et `access_token` (ou `page_access_token`). Le fichier local est ignoré par Git. Ne partagez pas ce fichier, car il contient des jetons.
+   - Pour régénérer ce fichier à partir des Pages accessibles à votre compte, définissez `FACEBOOK_USER_ACCESS_TOKEN` dans `.env`, puis exécutez `python updatefacebookpages.py`. Le script enregistre les jetons retournés dans `facebook_pages.json`, qui reste ignoré par Git.
    - `FACEBOOK_OTHER_PAGES_DELAY_SECONDS` définit la pause entre les envois (2 secondes par défaut). Utilisez `--skip-other-pages` pour désactiver cette étape ponctuellement.
 6. **Planificateur** : `CRON_INTERVAL_MINUTES` définit l'intervalle entre les démarrages (`20` minutes par défaut). Après modification dans `.env`, redémarrez `scheduler.py` pour appliquer la nouvelle valeur.
 
