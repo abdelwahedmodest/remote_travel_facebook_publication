@@ -43,6 +43,13 @@ FIELD_DEFS = {
     "GOOGLE_OAUTH_TOKEN_URI": ("URL du jeton OAuth Google", "text", "https://oauth2.googleapis.com/token", False),
     "GEMINI_API_KEY": ("Clé API Gemini", "secret", "", True),
     "GEMINI_MODEL": ("Modèle Gemini", "text", "gemini-3.5-flash-lite", False),
+    "GEMINI_FALLBACK_MODELS": (
+        "Modèles Gemini de secours (séparés par des virgules)",
+        "text",
+        "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite",
+        False,
+    ),
+    "GEMINI_MODELS": ("Chaîne Gemini complète (prioritaire)", "text", "", False),
     "UNSPLASH_ACCESS_KEY": ("Clé d’accès Unsplash", "secret", "", True),
     "FACEBOOK_PAGE_ID": ("Identifiant de la Page principale", "text", "260926148110006", False),
     "FACEBOOK_PAGE_ACCESS_TOKEN": ("Jeton d’accès de la Page principale", "secret", "", True),
@@ -68,7 +75,12 @@ TAB_FIELDS = {
         "GOOGLE_OAUTH_REFRESH_TOKEN",
         "GOOGLE_OAUTH_TOKEN_URI",
     ],
-    "modules/02_generate_facebook_post_gemini.py": ["GEMINI_API_KEY", "GEMINI_MODEL"],
+    "modules/02_generate_facebook_post_gemini.py": [
+        "GEMINI_API_KEY",
+        "GEMINI_MODEL",
+        "GEMINI_FALLBACK_MODELS",
+        "GEMINI_MODELS",
+    ],
     "modules/03_get_unsplash_photo.py": ["UNSPLASH_ACCESS_KEY"],
     "modules/04_download_unsplash_photo.py": [],
     "modules/05_publish_facebook_photo_post.py": [
@@ -100,7 +112,10 @@ TAB_HELP = {
         "Les champs sont placés dans les onglets des étapes qui les utilisent."
     ),
     "modules/01_filter_sheets_rows.py": "Lit le tableur et sélectionne la première ligne admissible.",
-    "modules/02_generate_facebook_post_gemini.py": "Génère et valide le texte Facebook avec Gemini.",
+    "modules/02_generate_facebook_post_gemini.py": (
+        "Génère et valide le texte Facebook avec Gemini. GEMINI_MODELS remplace "
+        "GEMINI_MODEL et GEMINI_FALLBACK_MODELS lorsqu’il est renseigné."
+    ),
     "modules/03_get_unsplash_photo.py": "Recherche une photo paysage à partir de la destination.",
     "modules/04_download_unsplash_photo.py": (
         "Aucun paramètre utilisateur : l’URL et l’identifiant photo proviennent de l’étape 03."

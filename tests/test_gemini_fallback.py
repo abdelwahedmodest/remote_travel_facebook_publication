@@ -1,0 +1,126 @@
+import os
+from importlib import import_module
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from google.genai import errors
+
+gemini_module = import_module("modules.02_generate_facebook_post_gemini")
+
+
+class FakeModels:
+    def __init__(self, outcomes):
+        self.outcomes = iter(outcomes)
+        self.called_models = []
+
+    def generate_content(self, **kwargs):
+        self.called_models.append(kwargs["model"])
+        outcome = next(self.outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class GeminiFallbackTests(unittest.TestCase):
+    def setUp(self):
+        self.sdk = SimpleNamespace(errors=errors)
+
+    def test_default_and_environment_model_order(self):
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_MODELS": "",
+                "GEMINI_MODEL": "gemini-3.5-flash-lite",
+                "GEMINI_FALLBACK_MODELS": (
+                    "gemini-4-hydrogen,gemini-3.8-flash,"
+                    "gemini-3.6-flash,gemini-3.1-flash-lite"
+                ),
+            },
+        ):
+            self.assertEqual(gemini_module._configured_models(), list(gemini_module.DEFAULT_MODELS))
+
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_MODELS": "custom-primary, custom-fallback",
+                "GEMINI_MODEL": "ignored",
+            },
+        ):
+            self.assertEqual(
+                gemini_module._configured_models(),
+                ["custom-primary", "custom-fallback"],
+            )
+
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_MODELS": "",
+                "GEMINI_MODEL": "custom-primary",
+                "GEMINI_FALLBACK_MODELS": "custom-fallback",
+            },
+        ):
+            self.assertEqual(
+                gemini_module._configured_models(),
+                ["custom-primary", "custom-fallback"],
+            )
+
+    def test_temporary_server_and_rate_limit_errors_switch_models(self):
+        expected = object()
+        try:
+            import httpx
+        except ImportError:
+            import httpx2 as httpx
+
+        for error in (
+            errors.ServerError(503, {}),
+            errors.ClientError(429, {}),
+            TimeoutError("request timed out"),
+            httpx.TimeoutException("request timed out"),
+        ):
+            with self.subTest(error=error):
+                client = SimpleNamespace(models=FakeModels([error, expected]))
+                result = gemini_module._generate_with_fallback(
+                    client,
+                    None,
+                    "prompt",
+                    ["primary", "fallback"],
+                    self.sdk,
+                )
+                self.assertIs(result, expected)
+                self.assertEqual(client.models.called_models, ["primary", "fallback"])
+
+    def test_exhausted_passes_use_progressive_delays_then_raise(self):
+        client = SimpleNamespace(
+            models=FakeModels([errors.ServerError(503, {})] * 3)
+        )
+        with patch.object(gemini_module.time, "sleep") as sleep:
+            with self.assertRaises(errors.ServerError):
+                gemini_module._generate_with_fallback(
+                    client,
+                    None,
+                    "prompt",
+                    ["only-model"],
+                    self.sdk,
+                )
+
+        self.assertEqual(client.models.called_models, ["only-model"] * 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [5, 15])
+
+    def test_non_temporary_client_error_is_not_retried(self):
+        client = SimpleNamespace(
+            models=FakeModels([errors.ClientError(400, {}), object()])
+        )
+        with self.assertRaises(errors.ClientError):
+            gemini_module._generate_with_fallback(
+                client,
+                None,
+                "prompt",
+                ["primary", "fallback"],
+                self.sdk,
+            )
+        self.assertEqual(client.models.called_models, ["primary"])
+
+
+if __name__ == "__main__":
+    unittest.main()

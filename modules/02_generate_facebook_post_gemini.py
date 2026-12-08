@@ -8,12 +8,21 @@ from typing import Mapping, Any
 # Les expressions régulières valident les hashtags et les points clés.
 import re
 import os
+import time
 # Les utilitaires communs fournissent la configuration, le logger et la validation.
 from modules.common import Settings, get_logger, require_config_value
 
 # Ce logger identifie les messages de génération de contenu.
 logger = get_logger(__name__)
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+DEFAULT_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
+)
+RETRY_DELAYS_SECONDS = (5, 15)
+MAX_MODEL_PASSES = len(RETRY_DELAYS_SECONDS) + 1
 # Cette constante reprend les consignes système du blueprint Make en français.
 SYSTEM_INSTRUCTION = """Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes en français.
 Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint.
@@ -30,6 +39,75 @@ Règles strictes à respecter :
 - Longueur totale : entre 60 et 110 mots maximum; vise 90 à 100 mots pour garder une marge.
 - Pour atteindre la longueur cible, vise 20 à 24 mots pour l'accroche, 10 à 12 mots par point clé et 35 à 40 mots pour l'appel à l'action et la conclusion.
 - Renvoie uniquement le texte final du post Facebook, sans introduction ni commentaire."""
+
+
+# Cette fonction lit la chaîne de modèles avec priorité à la configuration explicite.
+def _configured_models() -> list[str]:
+    # GEMINI_MODELS remplace les variables de modèle individuel lorsqu'il est défini.
+    configured_models = os.getenv("GEMINI_MODELS", "").strip()
+    if configured_models:
+        models = [model.strip() for model in configured_models.split(",") if model.strip()]
+    else:
+        # Les valeurs par défaut préservent l'ordre demandé tout en autorisant une surcharge.
+        primary = os.getenv("GEMINI_MODEL", DEFAULT_MODELS[0]).strip()
+        fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", ",".join(DEFAULT_MODELS[1:]))
+        models = [primary] + [model.strip() for model in fallbacks.split(",") if model.strip()]
+    if not models or not models[0]:
+        raise ValueError("La configuration GEMINI_MODELS/GEMINI_MODEL doit contenir au moins un modèle.")
+    # Les doublons n'entraînent pas d'appels répétés pendant une même passe.
+    return list(dict.fromkeys(models))
+
+
+# Cette fonction applique les reprises uniquement aux erreurs Gemini temporaires.
+def _generate_with_fallback(client: Any, config: Any, contents: str, models: list[str], genai: Any) -> Any:
+    try:
+        import httpx
+    except ImportError:
+        import httpx2 as httpx
+
+    retryable_server_codes = {500, 502, 503, 504}
+    last_error: Exception | None = None
+    for pass_number in range(MAX_MODEL_PASSES):
+        for model_index, model in enumerate(models):
+            next_model = models[(model_index + 1) % len(models)]
+            try:
+                return client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=config,
+                )
+            except (
+                genai.errors.ServerError,
+                genai.errors.ClientError,
+                TimeoutError,
+                httpx.TimeoutException,
+                httpx.TransportError,
+            ) as error:
+                if isinstance(error, genai.errors.ServerError):
+                    retryable = error.code in retryable_server_codes
+                elif isinstance(error, genai.errors.ClientError):
+                    retryable = error.code == 429
+                else:
+                    retryable = True
+                if not retryable:
+                    raise
+                last_error = error
+                logger.warning(
+                    "Modèle Gemini %s temporairement indisponible (%s); test du modèle suivant : %s",
+                    model,
+                    error,
+                    next_model,
+                )
+        if pass_number < MAX_MODEL_PASSES - 1:
+            delay = RETRY_DELAYS_SECONDS[pass_number]
+            logger.warning(
+                "Tous les modèles Gemini ont échoué; nouvelle passe dans %s secondes.",
+                delay,
+            )
+            time.sleep(delay)
+    if last_error is None:
+        raise RuntimeError("Aucun modèle Gemini n'est configuré.")
+    raise last_error
 
 
 # Cette fonction vérifie les contraintes minimales avant de transmettre le texte à Facebook.
@@ -115,19 +193,20 @@ def generate_facebook_post(
     )
     # Le client officiel Gemini est importé seulement pour les appels réels.
     from google import genai
-    # Le client s'authentifie avec la clé fournie par l'utilisateur.
-    client = genai.Client(api_key=api_key)
+    # La liste est résolue une fois pour garder le même ordre pendant toute la génération.
+    models = _configured_models()
+    # Le client limite à 60 secondes la durée d'une requête bloquée.
+    client = genai.Client(
+        api_key=api_key,
+        http_options=genai.types.HttpOptions(timeout=60_000),
+    )
     # La configuration transmet l'instruction système et demande une réponse textuelle.
     config = genai.types.GenerateContentConfig(
         system_instruction=SYSTEM_INSTRUCTION,
         response_mime_type="text/plain",
     )
-    # L'API est appelée avec le modèle exact configuré par le blueprint.
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config=config,
-    )
+    # Les modèles configurés sont testés dans l'ordre en cas d'erreur temporaire.
+    response = _generate_with_fallback(client, config, prompt, models, genai)
     # Une réponse vide est signalée au lieu de créer un post incomplet.
     if not response.text:
         # Cette erreur empêche de poursuivre avec une génération vide.
@@ -138,9 +217,10 @@ def generate_facebook_post(
     except ValueError as validation_error:
         # Une seule correction est demandée pour éviter de poursuivre avec un texte invalide.
         logger.warning("Réponse Gemini hors contraintes; nouvelle tentative : %s", validation_error)
-        retry_response = client.models.generate_content(
-            model=MODEL,
-            contents=(
+        retry_response = _generate_with_fallback(
+            client,
+            config,
+            (
                 f"{prompt}\n\n"
                 f"Défaut détecté par le validateur : {validation_error}\n"
                 "Corrige notamment le nombre de points-clés : il en faut exactement 3, "
@@ -151,7 +231,8 @@ def generate_facebook_post(
                 "trois hashtags à la fin. N'ajoute aucun fait absent du titre ou de l'angle.\n\n"
                 f"Brouillon à corriger :\n{response.text}"
             ),
-            config=config,
+            models,
+            genai,
         )
         if not retry_response.text:
             raise RuntimeError("Gemini n'a renvoyé aucun texte lors de la correction.")
