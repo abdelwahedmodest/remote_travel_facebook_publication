@@ -1,6 +1,6 @@
-# travel_facebook_publication
+# Publication Facebook multi-blogs
 
-Reproduction Python du scénario Make `travel_facebook_publication`. Le pipeline sélectionne un article Google Sheets publié, génère son texte avec Gemini, recherche et télécharge une photo Unsplash, publie un post photo sur une Page Facebook puis marque la colonne H comme partagée.
+Pipeline Python multi-blogs : il sélectionne un article Google Sheets publié, génère son texte selon le profil éditorial avec Gemini, recherche et télécharge une photo Unsplash, publie un post photo avec lien sur la Page Facebook du profil, puis marque la colonne H comme partagée.
 
 > **Attention :** `python main.py` et `./setup.sh run` effectuent de vrais appels API. Ils peuvent publier publiquement sur Facebook et modifier Google Sheets. Testez d'abord avec le mode mock.
 
@@ -10,20 +10,25 @@ Reproduction Python du scénario Make `travel_facebook_publication`. Le pipeline
 | --- | --- | --- |
 | `modules/01_filter_sheets_rows.py` | `google-sheets:filterRows` (ID 1) | Lit A:Z, filtre les articles et retourne A:H plus `__ROW_NUMBER__`. |
 | `modules/02_generate_facebook_post_gemini.py` | `gemini-ai:createACompletionGeminiPro` (ID 2) | Génère et valide un post français de 60 à 110 mots avec exactement trois hashtags. |
-| `modules/03_get_unsplash_photo.py` | `unsplash:getRandomPhoto` (ID 3) | Recherche une photo paysage avec `"{destination} landscape"`. |
+| `modules/03_get_unsplash_photo.py` | `unsplash:getRandomPhoto` (ID 3) | Recherche une image avec le sujet de la feuille et les mots-clés/orientation Unsplash du profil. |
 | `modules/04_download_unsplash_photo.py` | `http:DownloadFile` (ID 5) | Télécharge l'image en mémoire sous le nom `{photo_id}.jpg`. |
 | `modules/05_publish_facebook_photo_post.py` | `facebook-pages:CreatePostWithPhotos` (ID 4) | Publie le binaire et le message sur la Page Facebook. |
 | `modules/06_publish_other_facebook_pages.py` | Publication Graph API | Publie le même texte, le lien et le binaire photo en mémoire sur les Pages secondaires. |
 | `modules/07_update_sheets_row.py` | `google-sheets:updateRow` (ID 6) | Écrit `oui` uniquement en colonne H après toutes les publications activées. |
 | `main.py` | Orchestrateur | Enchaîne les modules; les échecs de Pages secondaires sont isolés et résumés. |
 | `scheduler.py` | Planificateur | Relance le pipeline à intervalle configurable et poursuit après les erreurs. |
-| `modules/common.py` | Configuration partagée | Charge `.env`, valide les paramètres et configure Google Sheets. |
+| `modules/common.py` | Configuration partagée | Charge le profil `.env.<blog>`, valide les paramètres et configure Google Sheets. |
 
-Le filtre garde les lignes dont F vaut exactement `Publié`, dont G n'est pas vide et dont H ne vaut pas exactement `oui`. La recherche se fait dans l'ordre des lignes et est limitée à une ligne, comme dans le blueprint. Après la Page principale, le pipeline publie sur les Pages de `facebook_pages.json`, en excluant la Page configurée par `FACEBOOK_PAGE_ID`, la Page `260926148110006` et la Page `114196800045678` (*Why autosar*). Le même binaire photo téléchargé à l'étape 04 est réutilisé. Un échec est journalisé par Page et n'empêche pas les tentatives suivantes. Si une Page secondaire échoue, la colonne H n'est pas modifiée afin que la ligne ne soit pas déclarée entièrement publiée; les Pages déjà réussies pourront donc recevoir un doublon lors d'une nouvelle tentative.
+Le filtre garde les lignes dont F vaut exactement `Publié`, dont G n'est pas vide et dont H ne vaut pas exactement `oui`. La recherche se fait dans l'ordre des lignes et est limitée à une ligne, comme dans le blueprint. Après la Page principale, le pipeline publie sur les Pages du fichier configuré par `FACEBOOK_PAGES_FILE`, en excluant la Page principale et les identifiants éventuellement listés dans `FACEBOOK_EXCLUDED_PAGE_IDS`. Le même binaire photo téléchargé à l'étape 04 est réutilisé. Un échec est journalisé par Page et n'empêche pas les tentatives suivantes. Si une Page secondaire échoue, la colonne H n'est pas modifiée afin que la ligne ne soit pas déclarée entièrement publiée; les Pages déjà réussies pourront donc recevoir un doublon lors d'une nouvelle tentative.
 
 ## Configuration des accès
 
-1. Copiez `.env.example` vers `.env` si nécessaire; le fichier `.env` fourni contient déjà des placeholders. Remplacez les valeurs `VOTRE_...` avant une exécution réelle. `.env` est ignoré par Git.
+1. **Créer un profil de blog (2 étapes)** :
+   1. Copiez `.env.example` vers `.env.<blog>` (par exemple `.env.travel` ou `.env.automation`) et renseignez ses valeurs, identifiants et jetons. Les exemples `.env.travel` et `.env.automation` sont des modèles locaux à compléter.
+   2. Lancez `python main.py --blog <blog>` (par exemple `python main.py --blog travel`) ou définissez `BLOG_ENV` sur `automation` ou `travel`. Le profil passé avec `--blog` est prioritaire sur `BLOG_ENV`; le choix est obligatoire et aucun repli sur `.env` n'est effectué. Un choix invalide ou un profil absent provoque une erreur immédiate. `python scheduler.py --blog travel` et `python updatefacebookpages.py --blog travel` acceptent aussi ce paramètre.
+
+   Le profil sélectionné remplace (`override=True`) les valeurs préexistantes de même nom dans l'environnement du processus. Les paramètres requis doivent être présents dans ce profil; des variables système résiduelles ne peuvent pas les remplacer. Le programme journalise le nom du fichier actif et l'identifiant/onglet Sheets, jamais les jetons. `.env` et `.env.*` sont ignorés par Git; seul `.env.example` est versionné.
+   Une exécution réelle valide avant tout appel externe l'identifiant et l'onglet Sheets, l'identifiant et le jeton Facebook, les clés Gemini/Unsplash ainsi qu'une méthode d'authentification Google complète. Le mode `--mock` ne requiert pas ces credentials.
 2. **Google Sheets** : créez un projet dans Google Cloud Console, activez l'API Google Sheets et choisissez une méthode d'authentification :
    - **Compte de service** (recommandé pour une automatisation) : créez un compte de service, téléchargez sa clé JSON et placez-la dans un emplacement local protégé. Renseignez `GOOGLE_SERVICE_ACCOUNT_FILE` avec son chemin absolu. Partagez le tableur avec l'adresse e-mail du compte de service en lui accordant le droit de modification.
    - **OAuth2** : renseignez `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` et `GOOGLE_OAUTH_REFRESH_TOKEN`; le jeton doit avoir la portée `https://www.googleapis.com/auth/spreadsheets`. `GOOGLE_OAUTH_TOKEN_URI` garde l'URL standard Google. Le classeur et l'onglet sont configurés par `GOOGLE_SPREADSHEET_ID` et `GOOGLE_SHEET_NAME`.
@@ -32,37 +37,37 @@ Le filtre garde les lignes dont F vaut exactement `Publié`, dont G n'est pas vi
 5. **Facebook** : créez/configurez une application Meta, ajoutez l'accès aux Pages et demandez les permissions requises pour votre cas d'usage, notamment `pages_manage_posts` et, selon les opérations et la configuration de l'application, `pages_read_engagement`. Un administrateur de Page doit autoriser l'application et disposer des tâches de Page nécessaires.
    - Obtenez un jeton utilisateur via le flux OAuth Meta avec les permissions approuvées.
    - Échangez le jeton utilisateur de courte durée contre un jeton utilisateur longue durée avec le point d'accès officiel `GET /oauth/access_token` (paramètres `grant_type=fb_exchange_token`, `client_id`, `client_secret`, `fb_exchange_token`). Faites cet échange côté serveur et ne publiez jamais le secret client.
-   - Utilisez ensuite le jeton utilisateur longue durée pour interroger `GET /me/accounts` et récupérer le jeton de la Page correspondant à l'identifiant `260926148110006`. Renseignez ce jeton dans `FACEBOOK_PAGE_ACCESS_TOKEN` et l'identifiant dans `FACEBOOK_PAGE_ID`.
+   - Utilisez ensuite le jeton utilisateur longue durée pour interroger `GET /me/accounts` et récupérer le jeton de la Page du blog. Renseignez le jeton dans `FACEBOOK_PAGE_ACCESS_TOKEN` et son identifiant dans `FACEBOOK_PAGE_ID` du profil concerné.
    - Les durées, permissions disponibles et exigences de vérification Meta varient selon l'application et peuvent changer. Vérifiez les informations dans Meta for Developers; un jeton dit longue durée n'est pas nécessairement permanent. Renouvelez-le et stockez-le de façon sécurisée.
    - `FACEBOOK_GRAPH_API_VERSION` est configurable. Vérifiez dans la documentation Meta la version prise en charge par votre application avant la mise en production.
-   - Pour les Pages secondaires, copiez `facebook_pages.example.json` vers `facebook_pages.json` et renseignez chaque entrée avec `id` (ou `page_id`), `name` et `access_token` (ou `page_access_token`). Le fichier local est ignoré par Git. Ne partagez pas ce fichier, car il contient des jetons.
-   - Pour régénérer ce fichier à partir des Pages accessibles à votre compte, définissez `FACEBOOK_USER_ACCESS_TOKEN` dans `.env`, puis exécutez `python updatefacebookpages.py`. Le script enregistre les jetons retournés dans `facebook_pages.json`, qui reste ignoré par Git.
+   - Pour les Pages secondaires, copiez `facebook_pages.example.json` vers le fichier défini dans `FACEBOOK_PAGES_FILE` (un fichier différent par profil) et renseignez `id` (ou `page_id`), `name` et `access_token` (ou `page_access_token`). Les fichiers `facebook_pages*.json` locaux sont ignorés par Git.
+   - Pour régénérer ce fichier à partir des Pages accessibles à votre compte, définissez `FACEBOOK_USER_ACCESS_TOKEN` dans le profil, puis exécutez `python updatefacebookpages.py --blog travel`. La sortie est enregistrée dans `FACEBOOK_PAGES_OUTPUT_FILE`.
    - `FACEBOOK_OTHER_PAGES_DELAY_SECONDS` définit la pause entre les envois (2 secondes par défaut). Utilisez `--skip-other-pages` pour désactiver cette étape ponctuellement.
-6. **Planificateur** : `CRON_INTERVAL_MINUTES` définit l'intervalle entre les démarrages (`20` minutes par défaut). Après modification dans `.env`, redémarrez `scheduler.py` pour appliquer la nouvelle valeur.
+6. **Paramètres par blog** : `BLOG_NAME`, `POST_LANGUAGE` et `EDITORIAL_TONE` personnalisent le prompt Gemini. `UNSPLASH_QUERY_SUFFIX` et `UNSPLASH_ORIENTATION` adaptent la recherche d'image à la niche. `UTM_SOURCE`, `UTM_MEDIUM` et `UTM_CAMPAIGN` sont ajoutés au lien publié lorsqu'ils ne sont pas vides. `FACEBOOK_EXCLUDED_PAGE_IDS` accepte des identifiants séparés par des virgules. `CRON_INTERVAL_MINUTES` définit l'intervalle du planificateur (`20` minutes par défaut).
 
 Ne partagez pas `.env`, les clés JSON de compte de service ni les jetons d'accès. N'ajoutez jamais ces valeurs au dépôt.
 
 ### Exécution planifiée avec GitHub Actions
 
-Le workflow `.github/workflows/scheduled-publication.yml` lance le pipeline réel toutes les 20 minutes sur `master`; il peut aussi être démarré manuellement depuis l'onglet Actions. Avant de l'activer, ajoutez dans **Settings > Secrets and variables > Actions** les secrets `GOOGLE_SPREADSHEET_ID`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`, `GEMINI_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN` et `FACEBOOK_PAGES_JSON`. Ce dernier doit contenir le tableau JSON du fichier local `facebook_pages.json`. Les variables Actions facultatives `GEMINI_MODELS`, `GEMINI_MODEL` et `GEMINI_FALLBACK_MODELS` permettent de configurer la chaîne de secours (les mêmes règles de priorité s'appliquent). Les exécutions Actions publient réellement sur Facebook et mettent à jour Google Sheets.
+Le workflow `.github/workflows/scheduled-publication.yml` lance les deux profils toutes les 20 minutes. Depuis l'onglet Actions, l'exécution manuelle permet de choisir `all` (Automaintenance puis Travel), `travel` ou `automaintenance`. Ajoutez dans **Settings > Secrets and variables > Actions** les secrets `ENV_AUTOMATION` et `ENV_TRAVEL`, contenant chacun le contenu complet du fichier `.env.automation` ou `.env.travel` correspondant, ainsi que `FACEBOOK_PAGES_JSON_AUTOMATION` et `FACEBOOK_PAGES_JSON_TRAVEL`, contenant chacun la liste JSON des Pages secondaires du blog correspondant (une liste vide `[]` est valide). Dans chaque profil, `FACEBOOK_PAGES_FILE` doit pointer respectivement vers `facebook_pages.automation.json` ou `facebook_pages.travel.json`. Le workflow matérialise ces fichiers uniquement sur le runner, valide les JSON, puis supprime les fichiers temporaires. En mode `all` et en planification, l'échec d'un blog est signalé, mais n'empêche pas l'exécution de l'autre. Ces exécutions publient réellement sur Facebook et mettent à jour Google Sheets.
 
 ## Installation et exécution
 
 Prérequis : Python 3.10 à 3.14 et Bash. Sur Windows, lancez le fichier via Git Bash ou WSL. Le script choisit un interpréteur compatible disponible et recrée `.venv` s'il utilise une version non prise en charge. Pour imposer un interpréteur, définissez `PYTHON` avant de lancer le script.
 
 ```bash
-./setup.sh run
+./setup.sh run --blog travel
 ```
 
 Le script crée `.venv` si nécessaire, installe `requirements.txt` et exécute le pipeline réel. Équivalent après installation :
 
 ```bash
-python main.py
+python main.py --blog travel
 ```
 
 ### Interface graphique
 
-Lancez l’interface avec `python launcher_gui.py`. Elle permet de modifier les paramètres utilisés par les étapes, de sauvegarder les réglages non sensibles dans `gui_config.json`, et d’exécuter le pipeline, le planificateur, un test mock d’étape ou la récupération des Pages Facebook. Les champs secrets ne sont pas sauvegardés par l’interface : conservez-les dans `.env`. Le mode mock est activé par défaut ; toute action réelle demande confirmation.
+Lancez l’interface avec `python launcher_gui.py`. Elle permet de sélectionner un profil, modifier les paramètres utilisés par les étapes, de sauvegarder les réglages non sensibles dans `gui_config.json`, et d’exécuter le pipeline, le planificateur, un test mock d’étape ou la récupération des Pages Facebook. Les champs secrets ne sont pas sauvegardés par l’interface : conservez-les dans le fichier de profil. Le mode mock est activé par défaut ; toute action réelle demande confirmation.
 
 Les chemins du fichier de Pages secondaires et du fichier généré par `updatefacebookpages.py` peuvent être modifiés dans l'interface. Les scripts lisent ces chemins dans `FACEBOOK_PAGES_FILE` et `FACEBOOK_PAGES_OUTPUT_FILE`. Dans l'onglet Gemini, `GEMINI_MODEL` définit le modèle principal, `GEMINI_FALLBACK_MODELS` les modèles de secours, et `GEMINI_MODELS` permet de remplacer toute la chaîne.
 
@@ -80,10 +85,10 @@ Sous Windows/Git Bash, l'exécutable de l'environnement se trouve dans `.venv/Sc
 
 ```bash
 # Windows
-.venv\Scripts\python.exe scheduler.py
+.venv\Scripts\python.exe scheduler.py --blog travel
 
 # Linux, macOS, Git Bash ou WSL
-.venv/bin/python scheduler.py
+.venv/bin/python scheduler.py --blog travel
 .venv/bin/python scheduler.py --mock
 .venv/bin/python scheduler.py --skip-other-pages
 ```

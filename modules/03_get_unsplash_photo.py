@@ -24,8 +24,11 @@ def get_unsplash_photo(
     if not destination:
         # L'erreur indique explicitement le champ manquant.
         raise ValueError("La destination de la colonne B est obligatoire pour rechercher une photo.")
-    # La requête suit exactement le modèle « destination landscape ».
-    query = f"{destination} landscape"
+    settings = settings or Settings()
+    # Le suffixe de recherche est configurable pour les niches non liées au voyage.
+    query = " ".join(
+        part for part in (destination, settings.unsplash_query_suffix.strip()) if part
+    )
     # Le logger affiche la requête mais aucune clé d'API.
     logger.info("Recherche d'une photo Unsplash : %s", query)
     # Cette branche renvoie une image de test sans solliciter Unsplash.
@@ -36,7 +39,6 @@ def get_unsplash_photo(
             "urls.regular": "https://images.example.com/mock-landscape.jpg",
         }
     # Les paramètres par défaut sont chargés depuis .env pour un appel réel.
-    settings = settings or Settings()
     # La clé est contrôlée avant la requête vers Unsplash.
     access_key = require_config_value(settings.unsplash_access_key, "UNSPLASH_ACCESS_KEY")
     # La bibliothèque Requests envoie la requête HTTPS vers l'API officielle.
@@ -44,7 +46,7 @@ def get_unsplash_photo(
     # Le point d'accès random accepte une requête, un format paysage et un résultat.
     response = requests.get(
         "https://api.unsplash.com/photos/random",
-        params={"query": query, "orientation": "landscape", "count": 1},
+        params={"query": query, "orientation": settings.unsplash_orientation, "count": 1},
         headers={"Authorization": f"Client-ID {access_key}"},
         timeout=30,
     )

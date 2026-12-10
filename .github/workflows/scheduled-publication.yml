@@ -1,9 +1,19 @@
-name: Publication Facebook planifiée
+name: Publication Facebook planifiee
 
 on:
+  workflow_dispatch:
+    inputs:
+      blog:
+        description: Blog a publier
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - travel
+          - automaintenance
   schedule:
     - cron: "*/20 * * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,56 +25,84 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      GOOGLE_SPREADSHEET_ID: ${{ secrets.GOOGLE_SPREADSHEET_ID }}
-      GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
-      GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-      GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GEMINI_MODELS: ${{ vars.GEMINI_MODELS }}
-      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-      GEMINI_FALLBACK_MODELS: ${{ vars.GEMINI_FALLBACK_MODELS }}
-      UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
-      FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
-      FACEBOOK_PAGE_ACCESS_TOKEN: ${{ secrets.FACEBOOK_PAGE_ACCESS_TOKEN }}
+    timeout-minutes: 60
     steps:
-      - name: Récupérer le dépôt
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Installer Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Vérifier la configuration des Pages secondaires
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Materialize blog profiles
+        shell: bash
         env:
-          FACEBOOK_PAGES_JSON: ${{ secrets.FACEBOOK_PAGES_JSON }}
+          ENV_AUTOMATION: ${{ secrets.ENV_AUTOMATION }}
+          ENV_TRAVEL: ${{ secrets.ENV_TRAVEL }}
+          FACEBOOK_PAGES_JSON_AUTOMATION: ${{ secrets.FACEBOOK_PAGES_JSON_AUTOMATION }}
+          FACEBOOK_PAGES_JSON_TRAVEL: ${{ secrets.FACEBOOK_PAGES_JSON_TRAVEL }}
         run: |
-          required_vars=(
-            GOOGLE_SPREADSHEET_ID
-            GOOGLE_OAUTH_CLIENT_ID
-            GOOGLE_OAUTH_CLIENT_SECRET
-            GOOGLE_OAUTH_REFRESH_TOKEN
-            GEMINI_API_KEY
-            UNSPLASH_ACCESS_KEY
-            FACEBOOK_PAGE_ID
-            FACEBOOK_PAGE_ACCESS_TOKEN
-          )
-          for name in "${required_vars[@]}"; do
+          set -euo pipefail
+          umask 077
+
+          for name in ENV_AUTOMATION ENV_TRAVEL FACEBOOK_PAGES_JSON_AUTOMATION FACEBOOK_PAGES_JSON_TRAVEL; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Le secret GitHub $name doit être configuré."
               exit 1
             fi
           done
-          if [[ -z "$FACEBOOK_PAGES_JSON" ]]; then
-            echo "::error::Le secret GitHub FACEBOOK_PAGES_JSON doit contenir la liste JSON des Pages secondaires."
-            exit 1
-          fi
-          printf '%s' "$FACEBOOK_PAGES_JSON" > facebook_pages.json
-          python -c 'import json; pages=json.load(open("facebook_pages.json", encoding="utf-8")); assert isinstance(pages, list), "FACEBOOK_PAGES_JSON doit être une liste JSON."'
 
-      - name: Exécuter le pipeline de publication
-        run: bash setup.sh run
+          printf '%s' "$ENV_AUTOMATION" > .env.automation
+          printf '%s' "$ENV_TRAVEL" > .env.travel
+          printf '%s' "$FACEBOOK_PAGES_JSON_AUTOMATION" > facebook_pages.automation.json
+          printf '%s' "$FACEBOOK_PAGES_JSON_TRAVEL" > facebook_pages.travel.json
+
+          python -c 'import json; from pathlib import Path; [json.loads(Path(path).read_text(encoding="utf-8-sig")) for path in ("facebook_pages.automation.json", "facebook_pages.travel.json")]'
+
+      - name: Publish selected blogs
+        shell: bash
+        env:
+          BLOG_SELECTION: ${{ github.event_name == 'schedule' && 'all' || inputs.blog }}
+        run: |
+          set -uo pipefail
+
+          case "$BLOG_SELECTION" in
+            all)
+              blogs=(automation travel)
+              ;;
+            travel)
+              blogs=(travel)
+              ;;
+            automaintenance)
+              blogs=(automation)
+              ;;
+            *)
+              echo "::error::Sélection de blog invalide : $BLOG_SELECTION"
+              exit 1
+              ;;
+          esac
+
+          failed=0
+          for blog in "${blogs[@]}"; do
+            echo "::group::Publication du blog $blog"
+            if python main.py --blog "$blog"; then
+              echo "Publication terminée pour $blog."
+            else
+              result=$?
+              echo "::error::Échec de la publication du blog $blog (code $result)."
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+
+          exit "$failed"
+
+      - name: Remove materialized secrets
+        if: always()
+        run: rm -f .env.automation .env.travel facebook_pages.automation.json facebook_pages.travel.json

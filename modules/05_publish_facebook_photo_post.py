@@ -8,6 +8,7 @@ from typing import Mapping, Any
 # Les utilitaires communs gèrent les paramètres, logs et placeholders.
 from modules.common import (
     Settings,
+    build_published_url,
     get_logger,
     raise_for_graph_api_error,
     require_config_value,
@@ -34,7 +35,9 @@ def publish_facebook_photo_post(
         # Cette erreur évite de transmettre une pièce jointe vide.
         raise ValueError("Le fichier photo doit contenir un nom et des données binaires.")
     # Le message respecte le format exact du mapper Make.
-    message = f"{generated_text}\nconsultez-le lien:\n{published_url}"
+    settings = settings or Settings()
+    published_url = build_published_url(published_url, settings)
+    message = f"{generated_text}\nconsultez le lien :\n{published_url}"
     # Le mode mock affiche uniquement des données non sensibles et ne publie rien.
     if mock:
         # Le résultat fictif permet de vérifier les dépendances des modules suivants.
@@ -42,7 +45,6 @@ def publish_facebook_photo_post(
         # L'identifiant n'est pas un véritable identifiant Graph Facebook.
         return {"id": "mock-facebook-post-id", "message": message}
     # Les paramètres par défaut sont chargés à partir du fichier .env.
-    settings = settings or Settings()
     # Chaque paramètre sensible ou cible est validé avant de construire la requête.
     page_id = require_config_value(settings.facebook_page_id, "FACEBOOK_PAGE_ID")
     # Le jeton est nécessaire pour publier au nom de la Page.

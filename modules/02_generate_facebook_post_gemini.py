@@ -1,4 +1,4 @@
-"""Génération du texte Facebook en français avec Gemini."""
+"""Génération du texte Facebook selon le profil éditorial avec Gemini."""
 
 # Les annotations différées simplifient l'annotation du dictionnaire reçu.
 from __future__ import annotations
@@ -23,12 +23,15 @@ DEFAULT_MODELS = (
 )
 RETRY_DELAYS_SECONDS = (5, 15)
 MAX_MODEL_PASSES = len(RETRY_DELAYS_SECONDS) + 1
-# Cette constante reprend les consignes système du blueprint Make en français.
-SYSTEM_INSTRUCTION = """Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes en français.
-Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint.
+# Cette fonction adapte les consignes à la langue, au blog et au ton du profil actif.
+def _system_instruction(settings: Settings) -> str:
+    blog_context = f" pour le blog « {settings.blog_name} »" if settings.blog_name else ""
+    return f"""Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes en {settings.post_language}.
+Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint{blog_context}.
+Adopte un ton éditorial {settings.editorial_tone}.
 
 Règles strictes à respecter :
-- Rédige uniquement en français naturel, clair et dynamique.
+- Rédige uniquement en {settings.post_language} naturel, clair et dynamique.
 - N'utilise aucune syntaxe Markdown, sauf le préfixe exact "- " obligatoire pour les 3 points-clés. Pas d'astérisques **, de titres # ni de guillemets autour du post.
 - N'inclus AUCUNE URL ni lien dans le texte (le lien sera ajouté séparément dans le champ du post Facebook).
 - Structure le post en 4 parties :
@@ -171,14 +174,14 @@ def generate_facebook_post(
     if mock:
         # Le contenu fixe évite toute requête Gemini lors d'un test mocké.
         return _validate_post(
-            "Envie de prendre un grand bol d’air dans les Alpes suisses ? 🏔️\n"
-            "- ✔️ Des panoramas spectaculaires à chaque étape\n"
-            "- ✔️ Des itinéraires pour savourer la montagne à son rythme\n"
-            "- 👉 Des conseils utiles pour préparer une escapade inoubliable\n"
-            "Que vous aimiez les grands espaces ou les découvertes culturelles, ce guide vous aide "
-            "à choisir vos étapes, préparer votre séjour et profiter pleinement de chaque panorama.\n"
-            "Laissez-vous inspirer et découvrez tous les détails dans notre article !\n"
-            "#AlpesSuisses #VoyageNature #Randonnee"
+            "Envie de découvrir une destination sous un nouvel angle ? ✨\n"
+            "- ✔️ Des idées inspirantes pour préparer votre prochaine découverte\n"
+            "- ✔️ Des conseils pratiques pour organiser un séjour à votre rythme\n"
+            "- 👉 Des pistes utiles pour profiter pleinement de votre expérience\n"
+            "Que vous prépariez une escapade ou rêviez déjà de nouveaux horizons, ce guide rassemble "
+            "des informations concrètes pour choisir vos activités et organiser chaque étape sereinement.\n"
+            "Laissez-vous inspirer et retrouvez tous les détails dans notre article !\n"
+            "#Decouverte #Inspiration #Conseils"
         )
     # Les paramètres par défaut sont chargés depuis .env pour un appel réel.
     settings = settings or Settings()
@@ -192,9 +195,13 @@ def generate_facebook_post(
     if not title or not angle:
         # Cette erreur précise les deux champs nécessaires à Gemini.
         raise ValueError("Le titre de l'article et son angle éditorial sont obligatoires.")
-    # Le prompt utilisateur reprend le modèle texte indiqué dans le blueprint.
+    # Le prompt utilisateur reprend les informations de l'article et du profil actif.
+    blog_context = f"Blog : {settings.blog_name}\n" if settings.blog_name else ""
     prompt = (
         "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
+        f"{blog_context}"
+        f"Langue : {settings.post_language}\n"
+        f"Ton éditorial : {settings.editorial_tone}\n"
         f"Titre de l'article : {title}\n"
         f"Angle éditorial : {angle}"
     )
@@ -209,7 +216,7 @@ def generate_facebook_post(
     )
     # La configuration transmet l'instruction système et demande une réponse textuelle.
     config = genai.types.GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTION,
+        system_instruction=_system_instruction(settings),
         response_mime_type="text/plain",
     )
     # Les modèles configurés sont testés dans l'ordre en cas d'erreur temporaire.

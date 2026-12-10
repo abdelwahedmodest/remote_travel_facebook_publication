@@ -42,12 +42,12 @@ def filter_rows(settings: Settings | None = None, mock: bool = False) -> list[di
         # La donnée de démonstration respecte les colonnes attendues par les étapes suivantes.
         return [{
             "Continent": "Europe",
-            "Destination / geographic focus": "Alpes suisses",
-            "Editorial theme": "Nature et randonnée",
-            "Article title": "Découvrir les Alpes suisses",
-            "Suggested article angle": "Des paysages accessibles et des itinéraires panoramiques",
+            "Destination / geographic focus": "Destination de démonstration",
+            "Editorial theme": "Découverte et conseils pratiques",
+            "Article title": "Découvrir une nouvelle destination",
+            "Suggested article angle": "Des idées accessibles pour préparer un séjour",
             "Status": "Publié",
-            "Published URL": "https://example.com/alpes-suisses",
+            "Published URL": "https://example.com/destination",
             "PartageFB": "",
             "__ROW_NUMBER__": 2,
         }]

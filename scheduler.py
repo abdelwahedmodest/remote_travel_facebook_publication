@@ -9,10 +9,9 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from dotenv import load_dotenv
+from modules.common import Settings, load_environment, validate_startup_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -79,6 +78,11 @@ def run_scheduler(mock: bool = False, skip_other_pages: bool = False) -> int:
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Lance périodiquement le pipeline Facebook.")
+    parser.add_argument(
+        "--blog",
+        choices=("automation", "travel"),
+        help="Profil à charger depuis .env.<blog> (prioritaire sur BLOG_ENV).",
+    )
     parser.add_argument("--mock", action="store_true", help="Exécuter le pipeline sans appels externes.")
     parser.add_argument(
         "--skip-other-pages",
@@ -91,8 +95,18 @@ def _parse_args() -> argparse.Namespace:
 def main() -> int:
     args = _parse_args()
     try:
+        env_file = load_environment(args.blog, PROJECT_ROOT)
+        settings = Settings()
+        logger.info(
+            "Configuration active : %s; Google Sheets : %s / %s",
+            env_file.name if env_file else "variables système (aucun fichier .env)",
+            settings.spreadsheet_id or "(non configuré)",
+            settings.sheet_name or "(non configuré)",
+        )
+        if not args.mock:
+            validate_startup_settings(settings, env_file)
         return run_scheduler(mock=args.mock, skip_other_pages=args.skip_other_pages)
-    except ValueError as error:
+    except (FileNotFoundError, ValueError) as error:
         logger.error("Configuration du planificateur invalide : %s", error)
         return 2
 

@@ -1,6 +1,18 @@
 # Ignore les secrets et fichiers d'environnement virtuel créés localement.
 .env
+.env.*
+!.env.example
 facebook_pages.json
+facebook_pages.*.json
+!facebook_pages.example.json
+credentials*.json
+token*.json
+*service-account*.json
+*service_account*.json
+*.pem
+*.key
+*.p12
+*.pfx
 gui_config.json
 scheduler*.log
 .venv/

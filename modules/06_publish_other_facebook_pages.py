@@ -8,10 +8,9 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
-from modules.common import Settings, get_logger, raise_for_graph_api_error
+from modules.common import Settings, build_published_url, get_logger, raise_for_graph_api_error
 
 logger = get_logger(__name__)
-EXCLUDED_PAGE_IDS = {"260926148110006", "114196800045678"}
 PAGES_FILE = Path(
     os.getenv(
         "FACEBOOK_PAGES_FILE",
@@ -48,16 +47,21 @@ def publish_other_facebook_pages(
         raise ValueError("Le fichier photo doit contenir un nom et des données binaires.")
 
     settings = settings or Settings()
+    published_url = build_published_url(published_url, settings)
     delay = settings.facebook_other_pages_delay_seconds
     if delay < 0:
         raise ValueError("FACEBOOK_OTHER_PAGES_DELAY_SECONDS doit être positif ou nul.")
 
     pages = _read_pages() if PAGES_FILE.is_file() or not mock else []
-    excluded_page_ids = set(EXCLUDED_PAGE_IDS)
+    excluded_page_ids = {
+        page_id.strip()
+        for page_id in settings.facebook_excluded_page_ids.split(",")
+        if page_id.strip()
+    }
     if settings.facebook_page_id:
         excluded_page_ids.add(str(settings.facebook_page_id))
 
-    message = f"{generated_text}\nconsultez-le lien:\n{published_url}"
+    message = f"{generated_text}\nconsultez le lien :\n{published_url}"
     succeeded: list[dict[str, str]] = []
     failed: list[dict[str, str]] = []
     excluded = 0

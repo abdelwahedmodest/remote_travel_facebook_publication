@@ -12,7 +12,12 @@ import json
 # sys transmet le code de sortie de l'orchestrateur au système.
 import sys
 # La configuration commune charge .env et gère le logger principal.
-from modules.common import Settings, get_logger
+from modules.common import (
+    Settings,
+    get_logger,
+    load_environment,
+    validate_startup_settings,
+)
 
 # Cette table garde l'ordre d'exécution visible et permet de cibler chaque étape par CLI.
 MODULES = {
@@ -25,7 +30,7 @@ MODULES = {
     "07": "modules.07_update_sheets_row",
 }
 # Ce logger affiche la progression et les erreurs lisibles du scénario.
-logger = get_logger("travel_facebook_publication")
+logger = get_logger("facebook_publication")
 
 
 # Cette fonction accepte un numéro ou un nom de fichier et renvoie le numéro canonique.
@@ -51,23 +56,25 @@ def _mock_inputs(number: str) -> dict[str, object]:
     # La ligne fictive partagée représente une seule ligne conforme au filtre Google Sheets.
     row = {
         "Continent": "Europe",
-        "Destination / geographic focus": "Alpes suisses",
-        "Editorial theme": "Nature et randonnée",
-        "Article title": "Découvrir les Alpes suisses",
-        "Suggested article angle": "Des paysages accessibles et des itinéraires panoramiques",
+        "Destination / geographic focus": "Destination de démonstration",
+        "Editorial theme": "Découverte et conseils pratiques",
+        "Article title": "Découvrir une nouvelle destination",
+        "Suggested article angle": "Des idées accessibles pour préparer un séjour",
         "Status": "Publié",
-        "Published URL": "https://example.com/alpes-suisses",
+        "Published URL": "https://example.com/destination",
         "PartageFB": "",
         "__ROW_NUMBER__": 2,
     }
     # Le texte fixe évite l'appel à Gemini lors d'un test individuel.
     post = (
-        "Envie de prendre un grand bol d’air dans les Alpes suisses ? 🏔️\n"
-        "✔️ Des panoramas spectaculaires à chaque étape\n"
-        "✔️ Des itinéraires pour savourer la montagne à son rythme\n"
-        "👉 Des conseils utiles pour préparer une escapade inoubliable\n"
-        "Laissez-vous inspirer et découvrez tous les détails dans notre article !\n"
-        "#AlpesSuisses #VoyageNature #Randonnee"
+        "Envie de découvrir une destination sous un nouvel angle ? ✨\n"
+        "- ✔️ Des idées inspirantes pour préparer votre prochaine découverte\n"
+        "- ✔️ Des conseils pratiques pour organiser un séjour à votre rythme\n"
+        "- 👉 Des pistes utiles pour profiter pleinement de votre expérience\n"
+        "Que vous prépariez une escapade ou rêviez déjà de nouveaux horizons, ce guide rassemble "
+        "des informations concrètes pour choisir vos activités et organiser chaque étape sereinement.\n"
+        "Laissez-vous inspirer et retrouvez tous les détails dans notre article !\n"
+        "#Decouverte #Inspiration #Conseils"
     )
     # La photo mock correspond à la forme retournée par la recherche Unsplash.
     photo = {"id": "mock-photo-id", "urls.regular": "https://images.example.com/mock-landscape.jpg"}
@@ -265,7 +272,12 @@ def run_pipeline(
 # Cette fonction définit les options de commande du projet.
 def _parse_args() -> argparse.Namespace:
     # L'analyseur documente les options utilisables depuis main.py et setup.sh.
-    parser = argparse.ArgumentParser(description="Reproduit le scénario Make travel_facebook_publication.")
+    parser = argparse.ArgumentParser(description="Lance le pipeline de publication Facebook.")
+    parser.add_argument(
+        "--blog",
+        choices=("automation", "travel"),
+        help="Profil à charger depuis .env.<blog> (prioritaire sur BLOG_ENV).",
+    )
     # Cette option permet de tester une étape par son numéro ou son nom de fichier.
     parser.add_argument("--module", help="Exécuter un module individuel (1 à 7 ou nom du fichier).")
     # Le mode mock remplace chaque appel externe et toute publication par des données locales.
@@ -287,6 +299,17 @@ def main() -> int:
     args = _parse_args()
     # Les appels de modules isolés renvoient leur sortie au format JSON pour le diagnostic.
     try:
+        # Le profil est chargé avant toute création de Settings ou exécution d'un module.
+        env_file = load_environment(args.blog)
+        settings = Settings()
+        logger.info(
+            "Configuration active : %s; Google Sheets : %s / %s",
+            env_file.name if env_file else "variables système (aucun fichier .env)",
+            settings.spreadsheet_id or "(non configuré)",
+            settings.sheet_name or "(non configuré)",
+        )
+        if not args.mock:
+            validate_startup_settings(settings, env_file)
         # Ce cas exécute une seule étape avec ses données mockées.
         if args.module:
             # L'exécution isolée refuse les effets de bord si --mock est absent.
