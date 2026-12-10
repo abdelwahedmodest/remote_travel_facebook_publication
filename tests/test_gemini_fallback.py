@@ -52,12 +52,56 @@ class GeminiFallbackTests(unittest.TestCase):
         self.assertEqual(gemini_module._validate_post(post), post)
 
     def test_validate_post_reports_words_above_the_maximum(self):
-        with self.assertRaisesRegex(ValueError, r"trop long \(131 mots; maximum 130\)"):
-            gemini_module._validate_post(english_post(131))
+        with self.assertRaisesRegex(ValueError, r"trop long \(136 mots; maximum 135\)"):
+            gemini_module._validate_post(english_post(136))
+
+    def test_validate_post_accepts_the_maximum_word_count(self):
+        post = english_post(135)
+
+        self.assertEqual(len(post.split()), 135)
+        self.assertEqual(gemini_module._validate_post(post), post)
+
+    def test_user_prompt_uses_automation_template(self):
+        settings = Settings(blog_name="Automaintenance")
+
+        prompt = gemini_module._build_user_prompt(
+            settings,
+            "Prévenir les pannes de batterie",
+            "Les gestes simples d'entretien",
+            "automation",
+        )
+
+        self.assertIn("expert en mécanique et en entretien automobile", prompt)
+        self.assertIn("Prévenir les pannes de batterie", prompt)
+        self.assertIn("Les gestes simples d'entretien", prompt)
+
+    def test_user_prompt_uses_travel_template(self):
+        settings = Settings(blog_name="Travel", post_language="English")
+
+        prompt = gemini_module._build_user_prompt(
+            settings,
+            "What Zanzibar Can Teach Us About Travel",
+            "Everyday benefits of travel",
+            "travel",
+        )
+
+        self.assertIn("same language as the article", prompt)
+        self.assertIn("What Zanzibar Can Teach Us About Travel", prompt)
+        self.assertIn("Everyday benefits of travel", prompt)
+
+    def test_user_prompt_falls_back_when_profile_is_missing(self):
+        prompt = gemini_module._build_user_prompt(
+            Settings(),
+            "A sample article",
+            "A sample angle",
+        )
+
+        self.assertIn("Rédige un post Facebook promotionnel", prompt)
+        self.assertIn("A sample article", prompt)
 
     def test_retry_prompt_includes_exact_validation_failure(self):
         valid_post = english_post(115)
-        invalid_post = english_post(131)
+        invalid_post = english_post(136)
         responses = [SimpleNamespace(text=invalid_post), SimpleNamespace(text=valid_post)]
         settings = Settings(gemini_api_key="test-key", post_language="English")
 
@@ -66,19 +110,20 @@ class GeminiFallbackTests(unittest.TestCase):
             "_generate_with_fallback",
             side_effect=responses,
         ) as generate:
-            result = gemini_module.generate_facebook_post(
-                {
-                    "Article title": "A journey along Portugal's coast",
-                    "Suggested article angle": "Slow travel and local culture",
-                },
-                settings=settings,
-            )
+            with patch.dict(os.environ, {"BLOG_ENV": "travel"}):
+                result = gemini_module.generate_facebook_post(
+                    {
+                        "Article title": "A journey along Portugal's coast",
+                        "Suggested article angle": "Slow travel and local culture",
+                    },
+                    settings=settings,
+                )
 
         self.assertEqual(result, valid_post)
         first_call_prompt = generate.call_args_list[0].args[2]
         retry_prompt = generate.call_args_list[1].args[2]
-        self.assertIn("Longueur cible : 95 à 110 mots", first_call_prompt)
-        self.assertIn("trop long (131 mots; maximum 130)", retry_prompt)
+        self.assertIn("Target length: 95 à 110 words", first_call_prompt)
+        self.assertIn("trop long (136 mots; maximum 135)", retry_prompt)
         self.assertIn("Défaut exact détecté par le validateur", retry_prompt)
 
     def test_default_and_environment_model_order(self):

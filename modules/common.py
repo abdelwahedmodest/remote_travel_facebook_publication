@@ -36,6 +36,7 @@ def load_environment(blog: str | None = None, project_root: Path = PROJECT_ROOT)
         )
 
     load_dotenv(env_file, override=True)
+    os.environ["BLOG_ENV"] = selected_blog
     return env_file
 
 

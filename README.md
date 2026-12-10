@@ -9,7 +9,7 @@ Pipeline Python multi-blogs : il sélectionne un article Google Sheets publié, 
 | Fichier | Module Make | Fonction |
 | --- | --- | --- |
 | `modules/01_filter_sheets_rows.py` | `google-sheets:filterRows` (ID 1) | Lit A:Z, filtre les articles et retourne A:H plus `__ROW_NUMBER__`. |
-| `modules/02_generate_facebook_post_gemini.py` | `gemini-ai:createACompletionGeminiPro` (ID 2) | Génère et valide un post français de 60 à 110 mots avec exactement trois hashtags. |
+| `modules/02_generate_facebook_post_gemini.py` | `gemini-ai:createACompletionGeminiPro` (ID 2) | Génère et valide un post de 60 à 135 mots selon le template éditorial automation ou travel, avec exactement trois hashtags. |
 | `modules/03_get_unsplash_photo.py` | `unsplash:getRandomPhoto` (ID 3) | Recherche une image avec le sujet de la feuille et les mots-clés/orientation Unsplash du profil. |
 | `modules/04_download_unsplash_photo.py` | `http:DownloadFile` (ID 5) | Télécharge l'image en mémoire sous le nom `{photo_id}.jpg`. |
 | `modules/05_publish_facebook_photo_post.py` | `facebook-pages:CreatePostWithPhotos` (ID 4) | Publie le binaire et le message sur la Page Facebook. |

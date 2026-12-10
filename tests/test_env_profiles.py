@@ -59,6 +59,7 @@ class EnvironmentProfileTests(unittest.TestCase):
             (root / ".env.automation").write_text("BLOG_NAME=Automation\n", encoding="utf-8")
             with patch.dict(os.environ, {"BLOG_ENV": "automation"}, clear=True):
                 selected = load_environment(project_root=root)
+                self.assertEqual(os.environ["BLOG_ENV"], "automation")
 
             self.assertEqual(selected, root / ".env.automation")
 

@@ -9,6 +9,7 @@ from typing import Mapping, Any
 import re
 import os
 import time
+from pathlib import Path
 # Les utilitaires communs fournissent la configuration, le logger et la validation.
 from modules.common import Settings, get_logger, require_config_value
 
@@ -24,19 +25,25 @@ DEFAULT_MODELS = (
 RETRY_DELAYS_SECONDS = (5, 15)
 MAX_MODEL_PASSES = len(RETRY_DELAYS_SECONDS) + 1
 MIN_POST_WORDS = 60
-MAX_POST_WORDS = 130
+MAX_POST_WORDS = 135
 TARGET_POST_WORDS = "95 à 110"
+PROMPT_TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
 
 # Cette fonction adapte les consignes à la langue, au blog et au ton du profil actif.
-def _system_instruction(settings: Settings) -> str:
+def _system_instruction(settings: Settings, blog_profile: str | None = None) -> str:
     blog_context = f" pour le blog « {settings.blog_name} »" if settings.blog_name else ""
-    return f"""Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes en {settings.post_language}.
+    language_instruction = (
+        "dans la même langue que l'article fourni, sans le traduire"
+        if blog_profile == "travel"
+        else f"en {settings.post_language}"
+    )
+    return f"""Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes {language_instruction}.
 Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint{blog_context}.
 Adopte un ton éditorial {settings.editorial_tone}.
 
 Règles strictes à respecter :
-- Rédige uniquement en {settings.post_language} naturel, clair et dynamique.
+- Rédige uniquement {language_instruction}, dans un style naturel, clair et dynamique.
 - N'utilise aucune syntaxe Markdown, sauf le préfixe exact "- " obligatoire pour les 3 points-clés. Pas d'astérisques **, de titres # ni de guillemets autour du post.
 - N'inclus AUCUNE URL ni lien dans le texte (le lien sera ajouté séparément dans le champ du post Facebook).
 - Structure le post en 4 parties :
@@ -48,6 +55,40 @@ Règles strictes à respecter :
   quelle que soit la langue, y compris pour les articles en anglais.
 - Pour atteindre la longueur cible, vise 20 à 24 mots pour l'accroche, 10 à 12 mots par point clé et 40 à 50 mots pour l'appel à l'action et la conclusion.
 - Renvoie uniquement le texte final du post Facebook, sans introduction ni commentaire."""
+
+
+# Cette fonction charge le template du profil, ou conserve le prompt historique sans profil.
+def _build_user_prompt(
+    settings: Settings,
+    title: str,
+    angle: str,
+    blog_profile: str | None = None,
+) -> str:
+    if blog_profile in {"automation", "travel"}:
+        template_path = PROMPT_TEMPLATE_DIR / f"facebook_post_{blog_profile}.txt"
+        template = template_path.read_text(encoding="utf-8")
+        return template.format(
+            blog_name=settings.blog_name or ("Automaintenance" if blog_profile == "automation" else "Travel"),
+            post_language=settings.post_language,
+            editorial_tone=settings.editorial_tone,
+            min_post_words=MIN_POST_WORDS,
+            max_post_words=MAX_POST_WORDS,
+            target_post_words=TARGET_POST_WORDS,
+            title=title,
+            angle=angle,
+        )
+
+    blog_context = f"Blog : {settings.blog_name}\n" if settings.blog_name else ""
+    return (
+        "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
+        f"{blog_context}"
+        f"Langue : {settings.post_language}\n"
+        f"Longueur cible : {TARGET_POST_WORDS} mots (limite absolue : {MIN_POST_WORDS} à "
+        f"{MAX_POST_WORDS} mots), même si l'article est en anglais.\n"
+        f"Ton éditorial : {settings.editorial_tone}\n"
+        f"Titre de l'article : {title}\n"
+        f"Angle éditorial : {angle}"
+    )
 
 
 # Cette fonction lit la chaîne de modèles avec priorité à la configuration explicite.
@@ -209,18 +250,9 @@ def generate_facebook_post(
     if not title or not angle:
         # Cette erreur précise les deux champs nécessaires à Gemini.
         raise ValueError("Le titre de l'article et son angle éditorial sont obligatoires.")
-    # Le prompt utilisateur reprend les informations de l'article et du profil actif.
-    blog_context = f"Blog : {settings.blog_name}\n" if settings.blog_name else ""
-    prompt = (
-        "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
-        f"{blog_context}"
-        f"Langue : {settings.post_language}\n"
-        f"Longueur cible : {TARGET_POST_WORDS} mots (limite absolue : {MIN_POST_WORDS} à "
-        f"{MAX_POST_WORDS} mots), même si l'article est en anglais.\n"
-        f"Ton éditorial : {settings.editorial_tone}\n"
-        f"Titre de l'article : {title}\n"
-        f"Angle éditorial : {angle}"
-    )
+    # Le profil est défini par load_environment; sans lui, le prompt générique reste utilisable.
+    blog_profile = os.getenv("BLOG_ENV", "").strip().lower() or None
+    prompt = _build_user_prompt(settings, title, angle, blog_profile)
     # Le client officiel Gemini est importé seulement pour les appels réels.
     from google import genai
     # La liste est résolue une fois pour garder le même ordre pendant toute la génération.
@@ -232,7 +264,7 @@ def generate_facebook_post(
     )
     # La configuration transmet l'instruction système et demande une réponse textuelle.
     config = genai.types.GenerateContentConfig(
-        system_instruction=_system_instruction(settings),
+        system_instruction=_system_instruction(settings, blog_profile),
         response_mime_type="text/plain",
     )
     # Les modèles configurés sont testés dans l'ordre en cas d'erreur temporaire.
