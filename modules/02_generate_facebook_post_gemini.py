@@ -23,6 +23,11 @@ DEFAULT_MODELS = (
 )
 RETRY_DELAYS_SECONDS = (5, 15)
 MAX_MODEL_PASSES = len(RETRY_DELAYS_SECONDS) + 1
+MIN_POST_WORDS = 60
+MAX_POST_WORDS = 130
+TARGET_POST_WORDS = "95 à 110"
+
+
 # Cette fonction adapte les consignes à la langue, au blog et au ton du profil actif.
 def _system_instruction(settings: Settings) -> str:
     blog_context = f" pour le blog « {settings.blog_name} »" if settings.blog_name else ""
@@ -39,8 +44,9 @@ Règles strictes à respecter :
   2. Exactement 3 points-clés, chacun sur sa propre ligne. Chaque ligne commence littéralement par le préfixe exact "- " (tiret ASCII suivi d'une espace), puis un emoji (✔️ ou 👉) et le texte. Aucune autre ligne du post ne commence par "- ".
   3. Un appel à l'action clair invitant à lire l'article via le lien ci-dessous, suivi d'une phrase de conclusion.
   4. Exactement 3 hashtags pertinents en fin de post.
-- Longueur totale : entre 60 et 110 mots maximum; vise 90 à 100 mots pour garder une marge.
-- Pour atteindre la longueur cible, vise 20 à 24 mots pour l'accroche, 10 à 12 mots par point clé et 35 à 40 mots pour l'appel à l'action et la conclusion.
+- Longueur totale : entre {MIN_POST_WORDS} et {MAX_POST_WORDS} mots; vise {TARGET_POST_WORDS} mots,
+  quelle que soit la langue, y compris pour les articles en anglais.
+- Pour atteindre la longueur cible, vise 20 à 24 mots pour l'accroche, 10 à 12 mots par point clé et 40 à 50 mots pour l'appel à l'action et la conclusion.
 - Renvoie uniquement le texte final du post Facebook, sans introduction ni commentaire."""
 
 
@@ -140,9 +146,15 @@ def _validate_post(text: str) -> str:
     )
     # Les marqueurs Markdown les plus fréquents sont interdits dans le texte généré.
     has_markdown = "**" in post or "```" in post
+    if word_count < MIN_POST_WORDS:
+        word_count_status = f"trop court ({word_count} mots; minimum {MIN_POST_WORDS})"
+    elif word_count > MAX_POST_WORDS:
+        word_count_status = f"trop long ({word_count} mots; maximum {MAX_POST_WORDS})"
+    else:
+        word_count_status = f"conforme ({word_count} mots)"
     # Ces conditions bloquent un résultat qui violerait les consignes de publication.
     if (
-        not 60 <= word_count <= 110
+        not MIN_POST_WORDS <= word_count <= MAX_POST_WORDS
         or len(hashtags) != 3
         or len(key_point_lines) != 3
         or len(key_points) != 3
@@ -152,11 +164,13 @@ def _validate_post(text: str) -> str:
     ):
         # Cette erreur explicite évite de publier un texte hors contraintes.
         raise ValueError(
-            f"Le texte Gemini ne respecte pas les contraintes (mots={word_count}, "
+            f"Le texte Gemini ne respecte pas les contraintes "
+            f"(longueur={word_count_status}, "
             f"hashtags={len(hashtags)}, points-clés={len(key_points)} "
             f"(lignes={len(key_point_lines)}), "
             f"hashtags-en-fin={'oui' if hashtags_at_end else 'non'}, "
-            f"URL={'oui' if has_url else 'non'}, Markdown={'oui' if has_markdown else 'non'})."
+            f"URL={'oui' if has_url else 'non'}, Markdown={'oui' if has_markdown else 'non'}). "
+            f"La longueur doit être comprise entre {MIN_POST_WORDS} et {MAX_POST_WORDS} mots."
         )
     # Le texte validé est renvoyé à l'orchestrateur.
     return post
@@ -201,6 +215,8 @@ def generate_facebook_post(
         "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
         f"{blog_context}"
         f"Langue : {settings.post_language}\n"
+        f"Longueur cible : {TARGET_POST_WORDS} mots (limite absolue : {MIN_POST_WORDS} à "
+        f"{MAX_POST_WORDS} mots), même si l'article est en anglais.\n"
         f"Ton éditorial : {settings.editorial_tone}\n"
         f"Titre de l'article : {title}\n"
         f"Angle éditorial : {angle}"
@@ -236,11 +252,11 @@ def generate_facebook_post(
             config,
             (
                 f"{prompt}\n\n"
-                f"Défaut détecté par le validateur : {validation_error}\n"
-                "Corrige notamment le nombre de points-clés : il en faut exactement 3, "
-                "ni 2 ni 4, chacun sur sa propre ligne commençant par le préfixe exact '- '.\n"
-                "Réécris entièrement le brouillon ci-dessous en respectant toutes les règles. "
-                "Vise 90 à 100 mots, avec une accroche complète sur deux lignes, exactement "
+                f"Défaut exact détecté par le validateur, à corriger en priorité : {validation_error}\n"
+                "Réécris entièrement le brouillon ci-dessous en corrigeant ce défaut et en "
+                "respectant toutes les règles. Vise "
+                f"{TARGET_POST_WORDS} mots (sans dépasser {MAX_POST_WORDS}), avec une accroche "
+                "complète sur deux lignes, exactement "
                 "trois points-clés au format demandé, un appel à l'action suivi d'une phrase de conclusion et "
                 "trois hashtags à la fin. N'ajoute aucun fait absent du titre ou de l'angle.\n\n"
                 f"Brouillon à corriger :\n{response.text}"

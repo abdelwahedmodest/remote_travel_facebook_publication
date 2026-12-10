@@ -5,8 +5,27 @@ import unittest
 from unittest.mock import patch
 
 from google.genai import errors
+from modules.common import Settings
 
 gemini_module = import_module("modules.02_generate_facebook_post_gemini")
+
+
+def english_post(word_count):
+    post = (
+        "Explore Portugal's coast and discover a fresh perspective on your next escape. 🌊\n"
+        "Every village offers a new story, inviting you to slow down and enjoy the journey. ✨\n"
+        "- ✔️ Find scenic coastal paths and peaceful places to pause\n"
+        "- ✔️ Learn how local food brings each destination to life\n"
+        "- 👉 Plan a relaxed itinerary with memorable stops along the way\n"
+        "Read the complete article for practical inspiration and thoughtful ideas for your next trip. "
+        "Make time for meaningful moments, explore at your own pace, and start planning a journey "
+        "that feels truly yours. {padding}\n"
+        "#PortugalTravel #CoastalEscape #TravelIdeas"
+    )
+    padding_count = word_count - len(post.replace("{padding}", "").split())
+    if padding_count < 0:
+        raise ValueError("The base English post exceeds the requested word count.")
+    return post.replace("{padding}", " ".join(["today"] * padding_count)).strip()
 
 
 class FakeModels:
@@ -25,6 +44,42 @@ class FakeModels:
 class GeminiFallbackTests(unittest.TestCase):
     def setUp(self):
         self.sdk = SimpleNamespace(errors=errors)
+
+    def test_validate_post_accepts_115_word_english_post(self):
+        post = english_post(115)
+
+        self.assertEqual(len(post.split()), 115)
+        self.assertEqual(gemini_module._validate_post(post), post)
+
+    def test_validate_post_reports_words_above_the_maximum(self):
+        with self.assertRaisesRegex(ValueError, r"trop long \(131 mots; maximum 130\)"):
+            gemini_module._validate_post(english_post(131))
+
+    def test_retry_prompt_includes_exact_validation_failure(self):
+        valid_post = english_post(115)
+        invalid_post = english_post(131)
+        responses = [SimpleNamespace(text=invalid_post), SimpleNamespace(text=valid_post)]
+        settings = Settings(gemini_api_key="test-key", post_language="English")
+
+        with patch.object(
+            gemini_module,
+            "_generate_with_fallback",
+            side_effect=responses,
+        ) as generate:
+            result = gemini_module.generate_facebook_post(
+                {
+                    "Article title": "A journey along Portugal's coast",
+                    "Suggested article angle": "Slow travel and local culture",
+                },
+                settings=settings,
+            )
+
+        self.assertEqual(result, valid_post)
+        first_call_prompt = generate.call_args_list[0].args[2]
+        retry_prompt = generate.call_args_list[1].args[2]
+        self.assertIn("Longueur cible : 95 à 110 mots", first_call_prompt)
+        self.assertIn("trop long (131 mots; maximum 130)", retry_prompt)
+        self.assertIn("Défaut exact détecté par le validateur", retry_prompt)
 
     def test_default_and_environment_model_order(self):
         with patch.dict(
