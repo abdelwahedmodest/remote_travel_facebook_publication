@@ -5,11 +5,27 @@ from __future__ import annotations
 
 # Le type Mapping permet d'accepter les lignes du module Google Sheets.
 from typing import Mapping, Any
+import re
+import unicodedata
 # Les utilitaires communs donnent accès à la configuration et au journal.
 from modules.common import Settings, get_logger, require_config_value
 
 # Ce logger identifie les appels de recherche d'image.
 logger = get_logger(__name__)
+UNSPLASH_RANDOM_URL = "https://api.unsplash.com/photos/random"
+
+
+def _normalize_search_text(text: str) -> str:
+    text = text.replace("’", "'").replace("‘", "'").replace("ʼ", "'")
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9'-]+", " ", ascii_text)).strip()
+
+
+def _search_queries(destination: str, suffix: str) -> list[str]:
+    specific_query = _normalize_search_text(" ".join(part for part in (destination, suffix) if part))
+    destination_query = _normalize_search_text(destination)
+    queries = [specific_query, destination_query, "travel landscape", "nature landscape"]
+    return list(dict.fromkeys(query for query in queries if query))
 
 
 # Cette fonction récupère une seule photo paysage liée à la destination de l'article.
@@ -26,11 +42,9 @@ def get_unsplash_photo(
         raise ValueError("La destination de la colonne B est obligatoire pour rechercher une photo.")
     settings = settings or Settings()
     # Le suffixe de recherche est configurable pour les niches non liées au voyage.
-    query = " ".join(
-        part for part in (destination, settings.unsplash_query_suffix.strip()) if part
-    )
+    queries = _search_queries(destination, settings.unsplash_query_suffix.strip())
     # Le logger affiche la requête mais aucune clé d'API.
-    logger.info("Recherche d'une photo Unsplash : %s", query)
+    logger.info("Recherche d'une photo Unsplash : %s", queries[0])
     # Cette branche renvoie une image de test sans solliciter Unsplash.
     if mock:
         # Les identifiants et URL fictifs assurent un test déterministe hors ligne.
@@ -43,15 +57,26 @@ def get_unsplash_photo(
     access_key = require_config_value(settings.unsplash_access_key, "UNSPLASH_ACCESS_KEY")
     # La bibliothèque Requests envoie la requête HTTPS vers l'API officielle.
     import requests
-    # Le point d'accès random accepte une requête, un format paysage et un résultat.
-    response = requests.get(
-        "https://api.unsplash.com/photos/random",
-        params={"query": query, "orientation": settings.unsplash_orientation, "count": 1},
-        headers={"Authorization": f"Client-ID {access_key}"},
-        timeout=30,
-    )
-    # Tout code HTTP d'erreur est remonté au lieu de masquer un échec.
-    response.raise_for_status()
+    response = None
+    for query in queries:
+        response = requests.get(
+            UNSPLASH_RANDOM_URL,
+            params={"query": query, "orientation": settings.unsplash_orientation, "count": 1},
+            headers={"Authorization": f"Client-ID {access_key}"},
+            timeout=30,
+        )
+        if response.status_code == 404:
+            logger.warning("Unsplash n'a trouvé aucune photo pour « %s »; essai suivant.", query)
+            continue
+        response.raise_for_status()
+        break
+    else:
+        if response is None:
+            raise RuntimeError("Aucune requête de recherche Unsplash n'a été construite.")
+        response.raise_for_status()
+
+    if response is None:
+        raise RuntimeError("Aucune réponse de recherche Unsplash n'a été reçue.")
     # L'API peut renvoyer une liste même si la limite demandée vaut un.
     payload = response.json()
     # La première photo est choisie lorsque le format de réponse est une liste.
