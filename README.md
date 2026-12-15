@@ -67,7 +67,7 @@ python main.py --blog travel
 
 ### Interface graphique
 
-Lancez l’interface avec `python launcher_gui.py`. Elle permet de sélectionner un profil, modifier les paramètres utilisés par les étapes, de sauvegarder les réglages non sensibles dans `gui_config.json`, et d’exécuter le pipeline, le planificateur, un test mock d’étape ou la récupération des Pages Facebook. Les champs secrets ne sont pas sauvegardés par l’interface : conservez-les dans le fichier de profil. Le mode mock est activé par défaut ; toute action réelle demande confirmation.
+Lancez l’interface avec `python launcher_gui.py`. Elle permet de sélectionner un profil, modifier les paramètres utilisés par les étapes, personnaliser le prompt Gemini du pipeline et restaurer le modèle du profil, de sauvegarder les réglages non sensibles dans `gui_config.json`, et d’exécuter le pipeline, le planificateur, un test mock d’étape ou la récupération des Pages Facebook. Le prompt accepte les placeholders `{title}`, `{angle}` (alias `{summary}`), `{blog_name}`, `{post_language}`, `{editorial_tone}`, `{min_post_words}`, `{max_post_words}` et `{target_post_words}`. Les contraintes de validation restent appliquées par le pipeline. Les champs secrets ne sont pas sauvegardés par l’interface : conservez-les dans le fichier de profil. Le mode mock est activé par défaut ; toute action réelle demande confirmation.
 
 Les chemins du fichier de Pages secondaires et du fichier généré par `updatefacebookpages.py` peuvent être modifiés dans l'interface. Les scripts lisent ces chemins dans `FACEBOOK_PAGES_FILE` et `FACEBOOK_PAGES_OUTPUT_FILE`. Dans l'onglet Gemini, `GEMINI_MODEL` définit le modèle principal, `GEMINI_FALLBACK_MODELS` les modèles de secours, et `GEMINI_MODELS` permet de remplacer toute la chaîne.
 

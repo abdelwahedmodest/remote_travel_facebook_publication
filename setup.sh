@@ -96,7 +96,7 @@ fi
 COMMAND="${1:-run}"
 # Cette branche lance le scénario complet en mode connecté.
 if [[ "$COMMAND" == "run" ]]; then
-    exec "$VENV_PYTHON" main.py
+    exec "$VENV_PYTHON" main.py "${@:2}"
 # Cette branche exécute un module isolé avec données mock pour éviter les effets de bord.
 elif [[ "$COMMAND" == "test-module" ]]; then
     # Un sélecteur de module est requis pour cette commande.
@@ -108,16 +108,16 @@ elif [[ "$COMMAND" == "test-module" ]]; then
     exec "$VENV_PYTHON" main.py --module "$2" --mock
 # Cette branche exécute le pipeline entier sans publier ni modifier le tableur.
 elif [[ "$COMMAND" == "mock" ]]; then
-    exec "$VENV_PYTHON" main.py --mock
+    exec "$VENV_PYTHON" main.py --mock "${@:2}"
 # Cette branche affiche l'aide disponible.
 elif [[ "$COMMAND" == "help" || "$COMMAND" == "--help" || "$COMMAND" == "-h" ]]; then
-    echo "Usage : ./setup.sh [run|mock|test-module <numero_ou_nom>]"
-    echo "  run                    Exécute le scénario réel."
+    echo "Usage : ./setup.sh [run|mock|test-module <numero_ou_nom>] [options main.py]"
+    echo "  run                    Exécute le scénario réel (ex. run --blog travel)."
     echo "  mock                   Simule le pipeline complet hors ligne."
     echo "  test-module <sélecteur> Simule un module précis."
 # Toute autre commande est rejetée avec l'usage attendu.
 else
     echo "Commande inconnue : $COMMAND" >&2
-    echo "Usage : ./setup.sh [run|mock|test-module <numero_ou_nom>]" >&2
+    echo "Usage : ./setup.sh [run|mock|test-module <numero_ou_nom>] [options main.py]" >&2
     exit 2
 fi

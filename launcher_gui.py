@@ -19,6 +19,7 @@ from dotenv import dotenv_values
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 CONFIG_FILE = PROJECT_ROOT / "gui_config.json"
+PROMPT_TEMPLATE_DIR = PROJECT_ROOT / "prompts"
 PYTHON_FILES = [
     "main.py",
     "scheduler.py",
@@ -51,7 +52,9 @@ FIELD_DEFS = {
     ),
     "GEMINI_MODELS": ("Chaîne Gemini complète (prioritaire)", "text", "", False),
     "UNSPLASH_ACCESS_KEY": ("Clé d’accès Unsplash", "secret", "", True),
-    "FACEBOOK_PAGE_ID": ("Identifiant de la Page principale", "text", "260926148110006", False),
+    "UNSPLASH_QUERY_SUFFIX": ("Mots-clés Unsplash complémentaires", "text", "landscape", False),
+    "UNSPLASH_ORIENTATION": ("Orientation Unsplash", "text", "landscape", False),
+    "FACEBOOK_PAGE_ID": ("Identifiant de la Page principale", "text", "", False),
     "FACEBOOK_PAGE_ACCESS_TOKEN": ("Jeton d’accès de la Page principale", "secret", "", True),
     "FACEBOOK_GRAPH_API_VERSION": ("Version Graph API (publication)", "text", "v22.0", False),
     "FACEBOOK_OTHER_PAGES_DELAY_SECONDS": ("Pause entre Pages secondaires (secondes)", "number", "2", False),
@@ -81,7 +84,11 @@ TAB_FIELDS = {
         "GEMINI_FALLBACK_MODELS",
         "GEMINI_MODELS",
     ],
-    "modules/03_get_unsplash_photo.py": ["UNSPLASH_ACCESS_KEY"],
+    "modules/03_get_unsplash_photo.py": [
+        "UNSPLASH_ACCESS_KEY",
+        "UNSPLASH_QUERY_SUFFIX",
+        "UNSPLASH_ORIENTATION",
+    ],
     "modules/04_download_unsplash_photo.py": [],
     "modules/05_publish_facebook_photo_post.py": [
         "FACEBOOK_PAGE_ID",
@@ -116,7 +123,7 @@ TAB_HELP = {
         "Génère et valide le texte Facebook avec Gemini. GEMINI_MODELS remplace "
         "GEMINI_MODEL et GEMINI_FALLBACK_MODELS lorsqu’il est renseigné."
     ),
-    "modules/03_get_unsplash_photo.py": "Recherche une photo paysage à partir de la destination.",
+    "modules/03_get_unsplash_photo.py": "Recherche une image à partir du sujet et des mots-clés du profil.",
     "modules/04_download_unsplash_photo.py": (
         "Aucun paramètre utilisateur : l’URL et l’identifiant photo proviennent de l’étape 03."
     ),
@@ -145,9 +152,9 @@ MODULE_SELECTORS = [
 class LauncherGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Travel Facebook Publication — Lanceur")
-        self.root.geometry("1020x790")
-        self.root.minsize(820, 650)
+        self.root.title("Publication Facebook — Lanceur")
+        self.root.geometry("1020x900")
+        self.root.minsize(820, 700)
 
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.process: subprocess.Popen[str] | None = None
@@ -156,12 +163,17 @@ class LauncherGUI:
         self.field_defaults = self._load_initial_values()
         self.mock_var = tk.BooleanVar(value=True)
         self.skip_pages_var = tk.BooleanVar(value=False)
+        selected_blog = os.environ.get("BLOG_ENV", "")
+        self.blog_var = tk.StringVar(
+            value=selected_blog if selected_blog in ("automation", "travel") else "automation"
+        )
         self.target_var = tk.StringVar(value="Pipeline")
         self.module_var = tk.StringVar(value=MODULE_SELECTORS[0][0])
 
         self._build_ui()
         self._load_saved_config()
         self._update_target_controls()
+        self._load_default_prompt()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _load_initial_values(self) -> dict[str, str]:
@@ -186,7 +198,7 @@ class LauncherGUI:
         top_frame.columnconfigure(0, weight=1)
         controls = ttk.LabelFrame(top_frame, text="Exécution")
         controls.grid(row=0, column=0, sticky="ew", pady=(0, 5))
-        controls.columnconfigure(6, weight=1)
+        controls.columnconfigure(8, weight=1)
 
         ttk.Label(controls, text="Action :").grid(row=0, column=0, padx=(8, 4), pady=8)
         target_box = ttk.Combobox(
@@ -214,6 +226,19 @@ class LauncherGUI:
         ttk.Checkbutton(controls, text="Ignorer les Pages secondaires", variable=self.skip_pages_var).grid(
             row=0, column=5, padx=8, pady=8
         )
+        ttk.Label(controls, text="Profil :").grid(row=0, column=6, padx=(8, 4), pady=8)
+        self.blog_box = ttk.Combobox(
+            controls,
+            textvariable=self.blog_var,
+            values=("automation", "travel"),
+            state="readonly",
+            width=14,
+        )
+        self.blog_box.grid(row=0, column=7, sticky="w", padx=4, pady=8)
+        ttk.Label(controls, text="(.env.<profil> prioritaire)").grid(
+            row=0, column=8, sticky="w", padx=(2, 8), pady=8
+        )
+        self.blog_box.bind("<<ComboboxSelected>>", lambda _event: self._load_default_prompt())
 
         button_row = ttk.Frame(top_frame)
         button_row.grid(row=1, column=0, sticky="ew")
@@ -226,6 +251,29 @@ class LauncherGUI:
         ttk.Button(button_row, text="Effacer les logs", command=self._clear_logs).pack(side="left", padx=6)
         self.status_var = tk.StringVar(value="Prêt")
         ttk.Label(button_row, textvariable=self.status_var).pack(side="right", padx=6)
+
+        prompt_frame = ttk.LabelFrame(top_frame, text="Prompt Gemini")
+        prompt_frame.grid(row=2, column=0, sticky="ew", pady=(5, 0))
+        prompt_frame.columnconfigure(0, weight=1)
+        prompt_toolbar = ttk.Frame(prompt_frame)
+        prompt_toolbar.grid(row=0, column=0, sticky="ew", padx=6, pady=(5, 0))
+        ttk.Button(
+            prompt_toolbar,
+            text="Réinitialiser le prompt",
+            command=self._load_default_prompt,
+        ).pack(side="right")
+        self.prompt_text = ScrolledText(prompt_frame, wrap=tk.WORD, height=7)
+        self.prompt_text.grid(row=1, column=0, sticky="ew", padx=6, pady=5)
+        ttk.Label(
+            prompt_frame,
+            text=(
+                "Contraintes obligatoires : 60 à 135 mots, exactement 3 points-clés (lignes « - »), "
+                "3 hashtags sur la dernière ligne, sans URL ni Markdown. "
+                "Placeholders disponibles : {title}, {angle} (ou {summary}), {blog_name}, {post_language}, "
+                "{editorial_tone}, {min_post_words}, {max_post_words}, {target_post_words}."
+            ),
+            wraplength=950,
+        ).grid(row=2, column=0, sticky="w", padx=8, pady=(0, 6))
 
         content = ttk.Panedwindow(self.root, orient=tk.VERTICAL)
         content.grid(row=1, column=0, sticky="nsew", padx=10, pady=5)
@@ -245,10 +293,20 @@ class LauncherGUI:
 
         ttk.Label(
             logs_frame,
-            text="Les clés et jetons ne sont pas enregistrés dans gui_config.json ; conservez-les dans .env.",
+            text="Les clés et jetons ne sont pas enregistrés dans gui_config.json ; conservez-les dans .env.<blog>.",
         ).pack(anchor="w", padx=8, pady=(6, 2))
         self.log_text = ScrolledText(logs_frame, wrap=tk.WORD, state=tk.DISABLED, height=12)
         self.log_text.pack(fill=tk.BOTH, expand=True, padx=6, pady=(2, 6))
+
+    def _load_default_prompt(self) -> None:
+        prompt_path = PROMPT_TEMPLATE_DIR / f"facebook_post_{self.blog_var.get()}.txt"
+        try:
+            prompt = prompt_path.read_text(encoding="utf-8")
+        except OSError as error:
+            messagebox.showerror("Prompt introuvable", f"Impossible de lire {prompt_path.name} :\n{error}")
+            return
+        self.prompt_text.delete("1.0", tk.END)
+        self.prompt_text.insert("1.0", prompt)
 
     def _build_tab(self, tab: ttk.Frame, filename: str) -> None:
         tab.columnconfigure(0, weight=1)
@@ -402,6 +460,7 @@ class LauncherGUI:
             variable.set(self.field_defaults[key])
         self.mock_var.set(True)
         self.skip_pages_var.set(False)
+        self._load_default_prompt()
         try:
             CONFIG_FILE.unlink(missing_ok=True)
         except OSError as error:
@@ -446,6 +505,11 @@ class LauncherGUI:
         script_args: list[str]
         if target == "Pipeline":
             script_args = [str(PROJECT_ROOT / "main.py")]
+            custom_prompt = self.prompt_text.get("1.0", "end-1c")
+            if custom_prompt.strip():
+                script_args.append("--prompt-stdin")
+            else:
+                custom_prompt = ""
             if self.mock_var.get():
                 script_args.append("--mock")
             if self.skip_pages_var.get():
@@ -465,6 +529,8 @@ class LauncherGUI:
             ]
         else:
             script_args = [str(PROJECT_ROOT / "updatefacebookpages.py")]
+        if self.blog_var.get().strip():
+            script_args.extend(("--blog", self.blog_var.get().strip()))
 
         environment = os.environ.copy()
         for key, variable in self.field_vars.items():
@@ -475,6 +541,7 @@ class LauncherGUI:
                 [sys.executable, "-u"] + script_args,
                 cwd=str(PROJECT_ROOT),
                 env=environment,
+                stdin=subprocess.PIPE if target == "Pipeline" and custom_prompt else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -486,6 +553,17 @@ class LauncherGUI:
             self.process = None
             messagebox.showerror("Lancement impossible", f"Impossible de démarrer le script :\n{error}")
             return
+
+        if target == "Pipeline" and custom_prompt and self.process.stdin is not None:
+            try:
+                self.process.stdin.write(custom_prompt)
+                self.process.stdin.close()
+            except OSError as error:
+                if self.process.poll() is None:
+                    self.process.terminate()
+                self.process = None
+                messagebox.showerror("Transmission impossible", f"Impossible de transmettre le prompt :\n{error}")
+                return
 
         self.run_button.configure(state="disabled")
         self.stop_button.configure(state="normal")

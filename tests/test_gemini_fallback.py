@@ -1,3 +1,4 @@
+from io import StringIO
 import os
 from importlib import import_module
 from types import SimpleNamespace
@@ -5,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from google.genai import errors
+import main as pipeline_main
 from modules.common import Settings
 
 gemini_module = import_module("modules.02_generate_facebook_post_gemini")
@@ -89,6 +91,67 @@ class GeminiFallbackTests(unittest.TestCase):
         self.assertIn("What Zanzibar Can Teach Us About Travel", prompt)
         self.assertIn("Everyday benefits of travel", prompt)
 
+    def test_custom_prompt_substitutes_article_and_profile_placeholders(self):
+        settings = Settings(
+            blog_name="Travel",
+            post_language="English",
+            editorial_tone="warm and practical",
+        )
+
+        prompt = gemini_module._build_user_prompt(
+            settings,
+            "A title {with braces}",
+            "A useful angle",
+            "travel",
+            "Write for {blog_name} in {post_language}. Article: {title}. Angle: {angle}. "
+            "Summary: {summary}. Limit: {max_post_words}. Keep literal {unknown} unchanged.",
+        )
+
+        self.assertEqual(
+            prompt,
+            "Write for Travel in English. Article: A title {with braces}. Angle: A useful angle. "
+            "Summary: A useful angle. "
+            "Limit: 135. Keep literal {unknown} unchanged.",
+        )
+
+    def test_empty_custom_prompt_uses_the_selected_blog_template(self):
+        prompt = gemini_module._build_user_prompt(
+            Settings(blog_name="Automaintenance"),
+            "Un titre",
+            "Un angle",
+            "automation",
+            " \n ",
+        )
+
+        self.assertIn("expert en mécanique et en entretien automobile", prompt)
+        self.assertIn("Titre de l'article : Un titre", prompt)
+
+    def test_generate_facebook_post_sends_custom_prompt_to_gemini(self):
+        settings = Settings(gemini_api_key="test-key")
+        custom_prompt = "Article {title}; summary {summary}; tone {editorial_tone}"
+
+        with patch.object(
+            gemini_module,
+            "_generate_with_fallback",
+            return_value=SimpleNamespace(text=english_post(115)),
+        ) as generate:
+            with patch.dict(os.environ, {"BLOG_ENV": "travel"}):
+                result = gemini_module.generate_facebook_post(
+                    {
+                        "Article title": "A journey through Portugal",
+                        "Suggested article angle": "Slow travel and local culture",
+                    },
+                    settings=settings,
+                    custom_prompt=custom_prompt,
+                )
+
+        self.assertEqual(result, english_post(115))
+        self.assertEqual(
+            generate.call_args.args[2],
+            "Article A journey through Portugal; summary Slow travel and local culture; tone "
+            "informatif et engageant",
+        )
+
     def test_user_prompt_falls_back_when_profile_is_missing(self):
         prompt = gemini_module._build_user_prompt(
             Settings(),
@@ -98,6 +161,33 @@ class GeminiFallbackTests(unittest.TestCase):
 
         self.assertIn("Rédige un post Facebook promotionnel", prompt)
         self.assertIn("A sample article", prompt)
+
+    def test_main_reads_gui_prompt_from_stdin_and_passes_it_to_pipeline(self):
+        custom_prompt = "Exact prompt content\n"
+        args = SimpleNamespace(
+            prompt_stdin=True,
+            module=None,
+            mock=True,
+            blog="travel",
+            step_by_step=False,
+            skip_other_pages=False,
+        )
+
+        with (
+            patch.object(pipeline_main, "_parse_args", return_value=args),
+            patch.object(pipeline_main, "load_environment", return_value=None),
+            patch.object(pipeline_main, "run_pipeline", return_value={"status": "mock_completed"}) as run,
+            patch.object(pipeline_main.sys, "stdin", StringIO(custom_prompt)),
+            patch.object(pipeline_main.sys, "stdout", StringIO()),
+        ):
+            self.assertEqual(pipeline_main.main(), 0)
+
+        run.assert_called_once_with(
+            mock=True,
+            pause_between_modules=False,
+            skip_other_pages=False,
+            custom_prompt=custom_prompt,
+        )
 
     def test_retry_prompt_includes_exact_validation_failure(self):
         valid_post = english_post(115)

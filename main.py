@@ -171,6 +171,7 @@ def run_pipeline(
     mock: bool = False,
     pause_between_modules: bool = False,
     skip_other_pages: bool = False,
+    custom_prompt: str | None = None,
 ) -> dict[str, object]:
     # Les paramètres sont chargés une fois et partagés dans tout le pipeline.
     settings = Settings()
@@ -195,7 +196,12 @@ def run_pipeline(
     # La sélection de la ligne est aussi marquée pour les exécutions pas-à-pas.
     completed("01", "ligne Sheets sélectionnée")
     # L'étape 2 génère et valide le contenu avant toute publication.
-    generated_text = _load_module("02").generate_facebook_post(row, settings=settings, mock=mock)
+    generated_text = _load_module("02").generate_facebook_post(
+        row,
+        settings=settings,
+        mock=mock,
+        custom_prompt=custom_prompt,
+    )
     # La progression confirme la génération du post.
     completed("02", "texte Facebook généré")
     # L'étape 3 choisit une photo correspondant à la destination.
@@ -289,6 +295,11 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Désactiver la publication sur les Pages secondaires.",
     )
+    parser.add_argument(
+        "--prompt-stdin",
+        action="store_true",
+        help="Lire le prompt Gemini personnalisé depuis l'entrée standard (pipeline complet uniquement).",
+    )
     # L'analyseur convertit les arguments en attributs faciles à lire.
     return parser.parse_args()
 
@@ -299,6 +310,9 @@ def main() -> int:
     args = _parse_args()
     # Les appels de modules isolés renvoient leur sortie au format JSON pour le diagnostic.
     try:
+        if args.prompt_stdin and args.module:
+            raise ValueError("--prompt-stdin ne peut être utilisé qu'avec le pipeline complet.")
+        custom_prompt = sys.stdin.read() if args.prompt_stdin else None
         # Le profil est chargé avant toute création de Settings ou exécution d'un module.
         env_file = load_environment(args.blog)
         settings = Settings()
@@ -323,6 +337,7 @@ def main() -> int:
             mock=args.mock,
             pause_between_modules=args.step_by_step,
             skip_other_pages=args.skip_other_pages,
+            custom_prompt=custom_prompt,
         )
         # Le résumé indique l'état final sans afficher de secrets.
         print(json.dumps(result, ensure_ascii=True, indent=2, default=str))

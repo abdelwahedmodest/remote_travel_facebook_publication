@@ -1,17 +1,17 @@
 ---
-name: travel-facebook-publication
-description: Pipeline automatisé de publication d'articles de voyage depuis Google Sheets vers une Page Facebook principale et un réseau de plus de 30 Pages Facebook secondaires, avec génération de texte par Gemini et illustration via Unsplash.
+name: facebook-publication
+description: Pipeline automatisé multi-blogs de publication depuis Google Sheets vers des Pages Facebook, avec génération de texte par Gemini et illustration via Unsplash.
 ---
 
-# Travel Facebook Publication Pipeline
+# Facebook Publication Pipeline
 
-Ce projet automatise le cycle complet de sélection d'un article publié dans Google Sheets, de rédaction d'un post Facebook optimisé par Google Gemini, d'illustration via Unsplash, de publication multi-Pages sur Facebook (Page principale + 30+ Pages secondaires) et de mise à jour du statut dans Google Sheets. `scheduler.py` peut répéter ce pipeline automatiquement.
+Ce projet automatise le cycle complet de sélection d'un article publié dans Google Sheets, de rédaction d'un post Facebook adapté au profil via Google Gemini, d'illustration via Unsplash, de publication multi-Pages et de mise à jour du statut dans Google Sheets. Chaque blog utilise un fichier `.env.<blog>` chargé avec `python main.py --blog <blog>` ou `BLOG_ENV=<blog>`. `scheduler.py` peut répéter ce pipeline automatiquement.
 
 ---
 
 ## 1. Architecture du Pipeline (`main.py` & `./setup.sh`)
 
-L'exécution s'effectue via `./setup.sh run` (ou `python main.py [--mock] [--step-by-step]`), qui installe les dépendances dans `.venv` et enchaîne séquentiellement les modules du dossier `modules/`. Pour l'exécution périodique, utilisez `python scheduler.py [--mock] [--skip-other-pages]` :
+L'exécution s'effectue via `./setup.sh run --blog <blog>` (ou `python main.py --blog <blog> [--mock] [--step-by-step]`), qui installe les dépendances dans `.venv` et enchaîne séquentiellement les modules du dossier `modules/`. Pour l'exécution périodique, utilisez `python scheduler.py --blog <blog> [--mock] [--skip-other-pages]` :
 
 1. **`modules/01_filter_sheets_rows.py`** — *Sélection de l'article*
    * Interroge Google Sheets via l'API Google Sheets (`google-api-python-client`).
@@ -37,7 +37,7 @@ L'exécution s'effectue via `./setup.sh run` (ou `python main.py [--mock] [--ste
    * Ce tampon mémoire est réutilisé tel quel pour la Page principale et toutes les Pages secondaires.
 
 5. **`modules/05_publish_facebook_photo_post.py`** — *Publication sur la Page principale*
-   * Publie le post photo (`multipart/form-data`) via Meta Graph API (`POST /v22.0/{MAIN_PAGE_ID}/photos`).
+   * Publie le post photo (`multipart/form-data`) via Meta Graph API à la version indiquée par `FACEBOOK_GRAPH_API_VERSION`.
    * Remonte explicitement les détails d'erreur JSON de Meta (`message`, `code`, `error_subcode`, `fbtrace_id`) en cas d'échec HTTP.
 
 6. **`modules/06_publish_other_facebook_pages.py`** — *Diffusion multi-Pages (30+ Pages)*
@@ -55,9 +55,9 @@ L'exécution s'effectue via `./setup.sh run` (ou `python main.py [--mock] [--ste
 ## 2. Configuration & Sécurité
 
 ### Fichiers sensibles (toujours ignorés par Git dans `.gitignore`)
-* **`.env`** : contient les clés API (`GEMINI_API_KEY`, `UNSPLASH_ACCESS_KEY`), l'ID du Google Sheet, l'ID de la Page principale (`FACEBOOK_PAGE_ID`) et son jeton (`FACEBOOK_PAGE_ACCESS_TOKEN`), le délai inter-pages et `CRON_INTERVAL_MINUTES` (en minutes, `20` par défaut).
+* **`.env.<blog>`** : contient les identifiants Sheets/Facebook, les clés API et les paramètres de contenu propres au blog. Le fichier est ignoré par Git; seul `.env.example` est versionné.
 * **`credentials.json` / `token.json`** : identifiants OAuth ou compte de service Google Sheets.
-* **`facebook_pages.json`** : liste locale des Pages Facebook au format :
+* **`facebook_pages*.json`** : liste locale des Pages Facebook (utilisez le fichier défini par `FACEBOOK_PAGES_FILE`, un par profil) au format :
   ```json
   [
     {
@@ -70,14 +70,14 @@ L'exécution s'effectue via `./setup.sh run` (ou `python main.py [--mock] [--ste
 
 ## 3. Planificateur périodique (`scheduler.py`)
 
-Le planificateur lance un cycle immédiatement, puis répète le pipeline toutes les `CRON_INTERVAL_MINUTES`. Cette variable est lue depuis `.env` au démarrage; redémarrez le planificateur après l'avoir modifiée. Les erreurs du pipeline sont journalisées sans arrêter les passages suivants. Les cycles ne se chevauchent pas et les créneaux manqués pendant une longue exécution sont ignorés. `Ctrl+C` arrête proprement le processus.
+Le planificateur lance un cycle immédiatement, puis répète le pipeline toutes les `CRON_INTERVAL_MINUTES` du profil choisi; redémarrez-le après une modification. Les erreurs du pipeline sont journalisées sans arrêter les passages suivants. Les cycles ne se chevauchent pas et les créneaux manqués pendant une longue exécution sont ignorés. `Ctrl+C` arrête proprement le processus.
 
 ```bash
 # Windows
-.venv\Scripts\python.exe scheduler.py
+.venv\Scripts\python.exe scheduler.py --blog travel
 
 # Linux, macOS, Git Bash ou WSL
-.venv/bin/python scheduler.py
+.venv/bin/python scheduler.py --blog travel
 .venv/bin/python scheduler.py --mock
 .venv/bin/python scheduler.py --skip-other-pages
 ```

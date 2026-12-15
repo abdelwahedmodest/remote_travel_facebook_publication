@@ -28,6 +28,9 @@ MIN_POST_WORDS = 60
 MAX_POST_WORDS = 135
 TARGET_POST_WORDS = "95 à 110"
 PROMPT_TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "prompts"
+PROMPT_PLACEHOLDER_PATTERN = re.compile(
+    r"\{(blog_name|post_language|editorial_tone|min_post_words|max_post_words|target_post_words|title|angle|summary)\}"
+)
 
 
 # Cette fonction adapte les consignes à la langue, au blog et au ton du profil actif.
@@ -63,32 +66,40 @@ def _build_user_prompt(
     title: str,
     angle: str,
     blog_profile: str | None = None,
+    custom_prompt: str | None = None,
 ) -> str:
-    if blog_profile in {"automation", "travel"}:
+    if custom_prompt is not None and custom_prompt.strip():
+        template = custom_prompt
+    elif blog_profile in {"automation", "travel"}:
         template_path = PROMPT_TEMPLATE_DIR / f"facebook_post_{blog_profile}.txt"
         template = template_path.read_text(encoding="utf-8")
-        return template.format(
-            blog_name=settings.blog_name or ("Automaintenance" if blog_profile == "automation" else "Travel"),
-            post_language=settings.post_language,
-            editorial_tone=settings.editorial_tone,
-            min_post_words=MIN_POST_WORDS,
-            max_post_words=MAX_POST_WORDS,
-            target_post_words=TARGET_POST_WORDS,
-            title=title,
-            angle=angle,
+    else:
+        blog_context = f"Blog : {settings.blog_name}\n" if settings.blog_name else ""
+        return (
+            "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
+            f"{blog_context}"
+            f"Langue : {settings.post_language}\n"
+            f"Longueur cible : {TARGET_POST_WORDS} mots (limite absolue : {MIN_POST_WORDS} à "
+            f"{MAX_POST_WORDS} mots), même si l'article est en anglais.\n"
+            f"Ton éditorial : {settings.editorial_tone}\n"
+            f"Titre de l'article : {title}\n"
+            f"Angle éditorial : {angle}"
         )
 
-    blog_context = f"Blog : {settings.blog_name}\n" if settings.blog_name else ""
-    return (
-        "Rédige un post Facebook promotionnel pour cet article de blog :\n\n"
-        f"{blog_context}"
-        f"Langue : {settings.post_language}\n"
-        f"Longueur cible : {TARGET_POST_WORDS} mots (limite absolue : {MIN_POST_WORDS} à "
-        f"{MAX_POST_WORDS} mots), même si l'article est en anglais.\n"
-        f"Ton éditorial : {settings.editorial_tone}\n"
-        f"Titre de l'article : {title}\n"
-        f"Angle éditorial : {angle}"
-    )
+    values = {
+        "blog_name": settings.blog_name or (
+            "Automaintenance" if blog_profile == "automation" else "Travel" if blog_profile == "travel" else ""
+        ),
+        "post_language": settings.post_language,
+        "editorial_tone": settings.editorial_tone,
+        "min_post_words": MIN_POST_WORDS,
+        "max_post_words": MAX_POST_WORDS,
+        "target_post_words": TARGET_POST_WORDS,
+        "title": title,
+        "angle": angle,
+        "summary": angle,
+    }
+    return PROMPT_PLACEHOLDER_PATTERN.sub(lambda match: str(values[match.group(1)]), template)
 
 
 # Cette fonction lit la chaîne de modèles avec priorité à la configuration explicite.
@@ -222,6 +233,7 @@ def generate_facebook_post(
     row: Mapping[str, Any],
     settings: Settings | None = None,
     mock: bool = False,
+    custom_prompt: str | None = None,
 ) -> str:
     # Ce logger indique l'article utilisé pour la génération.
     logger.info("Génération du post pour : %s", row.get("Article title", "(titre absent)"))
@@ -252,7 +264,7 @@ def generate_facebook_post(
         raise ValueError("Le titre de l'article et son angle éditorial sont obligatoires.")
     # Le profil est défini par load_environment; sans lui, le prompt générique reste utilisable.
     blog_profile = os.getenv("BLOG_ENV", "").strip().lower() or None
-    prompt = _build_user_prompt(settings, title, angle, blog_profile)
+    prompt = _build_user_prompt(settings, title, angle, blog_profile, custom_prompt)
     # Le client officiel Gemini est importé seulement pour les appels réels.
     from google import genai
     # La liste est résolue une fois pour garder le même ordre pendant toute la génération.

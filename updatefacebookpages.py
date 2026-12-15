@@ -1,19 +1,15 @@
 import json
+import argparse
 import os
 from pathlib import Path
 import requests
-from dotenv import load_dotenv
+from modules.common import load_environment
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-load_dotenv(PROJECT_ROOT / ".env")
-GRAPH_VERSION = os.getenv("FACEBOOK_USER_GRAPH_API_VERSION", "v21.0")
-OUTPUT_FILE = Path(
-    os.getenv("FACEBOOK_PAGES_OUTPUT_FILE", str(PROJECT_ROOT / "facebook_pages.json"))
-)
 
 
-def fetch_all_pages(user_token: str) -> list[dict[str, str]]:
-    url = f"https://graph.facebook.com/{GRAPH_VERSION}/me/accounts"
+def fetch_all_pages(user_token: str, graph_version: str = "v22.0") -> list[dict[str, str]]:
+    url = f"https://graph.facebook.com/{graph_version}/me/accounts"
     params = {
         "access_token": user_token,
         "fields": "id,name,access_token",
@@ -43,15 +39,26 @@ def fetch_all_pages(user_token: str) -> list[dict[str, str]]:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Récupère les Pages Facebook du profil actif.")
+    parser.add_argument("--blog", help="Profil à charger depuis .env.<blog> (prioritaire sur BLOG_ENV).")
+    args = parser.parse_args()
+    env_file = load_environment(args.blog, PROJECT_ROOT)
+    graph_version = os.getenv("FACEBOOK_USER_GRAPH_API_VERSION", os.getenv("FACEBOOK_GRAPH_API_VERSION", "v21.0"))
+    output_file = Path(
+        os.getenv("FACEBOOK_PAGES_OUTPUT_FILE", str(PROJECT_ROOT / "facebook_pages.json"))
+    )
     user_token = os.getenv("FACEBOOK_USER_ACCESS_TOKEN")
     if not user_token:
         raise SystemExit(
-            "FACEBOOK_USER_ACCESS_TOKEN doit être défini dans .env ou l'environnement."
+            "FACEBOOK_USER_ACCESS_TOKEN doit être défini dans le fichier d'environnement actif."
         )
 
-    all_pages = fetch_all_pages(user_token)
-    OUTPUT_FILE.write_text(
+    all_pages = fetch_all_pages(user_token, graph_version)
+    output_file.write_text(
         json.dumps(all_pages, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
-    print(f"{len(all_pages)} page(s) enregistrée(s) dans {OUTPUT_FILE}")
+    print(
+        f"{len(all_pages)} page(s) enregistrée(s) dans {output_file} "
+        f"(profil={env_file.name if env_file else 'variables système'})."
+    )
