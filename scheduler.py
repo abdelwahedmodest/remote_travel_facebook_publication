@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from modules.common import Settings, load_environment, validate_startup_settings
+from modules.common import BLOG_PROFILES, Settings, load_environment, validate_startup_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
@@ -80,7 +80,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Lance périodiquement le pipeline Facebook.")
     parser.add_argument(
         "--blog",
-        choices=("automation", "travel"),
+        choices=BLOG_PROFILES,
         help="Profil à charger depuis .env.<blog> (prioritaire sur BLOG_ENV).",
     )
     parser.add_argument("--mock", action="store_true", help="Exécuter le pipeline sans appels externes.")

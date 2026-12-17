@@ -16,6 +16,8 @@ from tkinter.scrolledtext import ScrolledText
 
 from dotenv import dotenv_values
 
+from modules.common import BLOG_PROFILES
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 CONFIG_FILE = PROJECT_ROOT / "gui_config.json"
@@ -42,6 +44,7 @@ FIELD_DEFS = {
     "GOOGLE_OAUTH_CLIENT_SECRET": ("Secret client OAuth Google", "secret", "", True),
     "GOOGLE_OAUTH_REFRESH_TOKEN": ("Jeton de rafraîchissement OAuth Google", "secret", "", True),
     "GOOGLE_OAUTH_TOKEN_URI": ("URL du jeton OAuth Google", "text", "https://oauth2.googleapis.com/token", False),
+    "GOOGLE_SHEET_SHARED_COLUMN": ("Colonne Sheets du marqueur partagé", "text", "H", False),
     "GEMINI_API_KEY": ("Clé API Gemini", "secret", "", True),
     "GEMINI_MODEL": ("Modèle Gemini", "text", "gemini-3.5-flash-lite", False),
     "GEMINI_FALLBACK_MODELS": (
@@ -100,7 +103,7 @@ TAB_FIELDS = {
         "FACEBOOK_OTHER_PAGES_DELAY_SECONDS",
         "FACEBOOK_PAGES_FILE",
     ],
-    "modules/07_update_sheets_row.py": [],
+    "modules/07_update_sheets_row.py": ["GOOGLE_SHEET_SHARED_COLUMN"],
     "updatefacebookpages.py": [
         "FACEBOOK_USER_ACCESS_TOKEN",
         "FACEBOOK_USER_GRAPH_API_VERSION",
@@ -165,7 +168,7 @@ class LauncherGUI:
         self.skip_pages_var = tk.BooleanVar(value=False)
         selected_blog = os.environ.get("BLOG_ENV", "")
         self.blog_var = tk.StringVar(
-            value=selected_blog if selected_blog in ("automation", "travel") else "automation"
+            value=selected_blog if selected_blog in BLOG_PROFILES else "automation"
         )
         self.target_var = tk.StringVar(value="Pipeline")
         self.module_var = tk.StringVar(value=MODULE_SELECTORS[0][0])
@@ -230,7 +233,7 @@ class LauncherGUI:
         self.blog_box = ttk.Combobox(
             controls,
             textvariable=self.blog_var,
-            values=("automation", "travel"),
+            values=BLOG_PROFILES,
             state="readonly",
             width=14,
         )

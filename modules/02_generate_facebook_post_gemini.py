@@ -36,11 +36,12 @@ PROMPT_PLACEHOLDER_PATTERN = re.compile(
 # Cette fonction adapte les consignes à la langue, au blog et au ton du profil actif.
 def _system_instruction(settings: Settings, blog_profile: str | None = None) -> str:
     blog_context = f" pour le blog « {settings.blog_name} »" if settings.blog_name else ""
-    language_instruction = (
-        "dans la même langue que l'article fourni, sans le traduire"
-        if blog_profile == "travel"
-        else f"en {settings.post_language}"
-    )
+    if blog_profile == "travel":
+        language_instruction = "dans la même langue que l'article fourni, sans le traduire"
+    elif blog_profile == "diario24":
+        language_instruction = "en espagnol (español)"
+    else:
+        language_instruction = f"en {settings.post_language}"
     return f"""Tu es un expert en marketing digital et gestionnaire de communauté spécialisé dans la rédaction de publications Facebook engageantes {language_instruction}.
 Ton objectif est de rédiger un post Facebook court, fluide et percutant qui donne envie aux lecteurs de cliquer sur le lien de l'article joint{blog_context}.
 Adopte un ton éditorial {settings.editorial_tone}.
@@ -70,7 +71,7 @@ def _build_user_prompt(
 ) -> str:
     if custom_prompt is not None and custom_prompt.strip():
         template = custom_prompt
-    elif blog_profile in {"automation", "travel"}:
+    elif blog_profile in {"automation", "travel", "diario24"}:
         template_path = PROMPT_TEMPLATE_DIR / f"facebook_post_{blog_profile}.txt"
         template = template_path.read_text(encoding="utf-8")
     else:
@@ -87,9 +88,12 @@ def _build_user_prompt(
         )
 
     values = {
-        "blog_name": settings.blog_name or (
-            "Automaintenance" if blog_profile == "automation" else "Travel" if blog_profile == "travel" else ""
-        ),
+        "blog_name": settings.blog_name
+        or {
+            "automation": "Automaintenance",
+            "travel": "Travel",
+            "diario24": "Diario Digital 24",
+        }.get(blog_profile or "", ""),
         "post_language": settings.post_language,
         "editorial_tone": settings.editorial_tone,
         "min_post_words": MIN_POST_WORDS,
@@ -126,6 +130,40 @@ def _configured_models() -> list[str]:
     return list(dict.fromkeys(models))
 
 
+_DAILY_QUOTA_MARKERS = (
+    "perday",
+    "per day",
+    "requests per day",
+    "daily quota",
+    "generaterequestsperday",
+)
+_LONG_RETRY_DELAY_SECONDS = 300.0
+
+
+def _is_daily_quota_error(error: Exception) -> bool:
+    """Détecte un quota journalier épuisé, y compris un long retryDelay."""
+    text = str(error)
+    details = getattr(error, "details", None)
+    if details is not None:
+        text += "\n" + str(details)
+    lowered = text.casefold()
+    if any(marker in lowered for marker in _DAILY_QUOTA_MARKERS):
+        return True
+    retry_delay = re.search(r"retrydelay\D{0,16}(\d+(?:\.\d+)?)s", text, re.IGNORECASE)
+    if retry_delay and float(retry_delay.group(1)) >= _LONG_RETRY_DELAY_SECONDS:
+        return True
+    human_delay = re.search(
+        r"retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?",
+        text,
+        re.IGNORECASE,
+    )
+    if human_delay and any(human_delay.groups()):
+        hours, minutes, seconds = human_delay.groups()
+        total = int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+        return total >= _LONG_RETRY_DELAY_SECONDS
+    return False
+
+
 # Cette fonction applique les reprises uniquement aux erreurs Gemini temporaires.
 def _generate_with_fallback(client: Any, config: Any, contents: str, models: list[str], genai: Any) -> Any:
     try:
@@ -135,9 +173,23 @@ def _generate_with_fallback(client: Any, config: Any, contents: str, models: lis
 
     retryable_server_codes = {500, 502, 503, 504}
     last_error: Exception | None = None
+    exhausted_models: set[str] = set()
     for pass_number in range(MAX_MODEL_PASSES):
+        if all(model in exhausted_models for model in models):
+            break
         for model_index, model in enumerate(models):
-            next_model = models[(model_index + 1) % len(models)]
+            if model in exhausted_models:
+                continue
+            next_candidates = [
+                candidate
+                for candidate in models[model_index + 1 :]
+                if candidate not in exhausted_models
+            ] or [
+                candidate
+                for candidate in models
+                if candidate not in exhausted_models and candidate != model
+            ] or [model]
+            next_model = next_candidates[0]
             try:
                 return client.models.generate_content(
                     model=model,
@@ -160,6 +212,19 @@ def _generate_with_fallback(client: Any, config: Any, contents: str, models: lis
                 if not retryable:
                     raise
                 last_error = error
+                if (
+                    isinstance(error, genai.errors.ClientError)
+                    and error.code == 429
+                    and _is_daily_quota_error(error)
+                ):
+                    exhausted_models.add(model)
+                    logger.warning(
+                        "Quota journalier Gemini épuisé pour %s; modèle abandonné sans "
+                        "nouvelles tentatives (%s).",
+                        model,
+                        error,
+                    )
+                    continue
                 logger.warning(
                     "Modèle Gemini %s temporairement indisponible (%s); test du modèle suivant : %s",
                     model,
@@ -167,10 +232,16 @@ def _generate_with_fallback(client: Any, config: Any, contents: str, models: lis
                     next_model,
                 )
         if pass_number < MAX_MODEL_PASSES - 1:
+            remaining = [model for model in models if model not in exhausted_models]
+            if not remaining:
+                logger.error("Tous les modèles Gemini sont épuisés; arrêt des reprises.")
+                break
             delay = RETRY_DELAYS_SECONDS[pass_number]
             logger.warning(
-                "Tous les modèles Gemini ont échoué; nouvelle passe dans %s secondes.",
+                "Tous les modèles Gemini ont échoué; nouvelle passe dans %s secondes "
+                "avec %s modèle(s).",
                 delay,
+                len(remaining),
             )
             time.sleep(delay)
     if last_error is None:

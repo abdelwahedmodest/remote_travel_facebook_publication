@@ -18,15 +18,17 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 # Les portées autorisent la lecture et la modification des cellules Google Sheets.
 GOOGLE_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+BLOG_PROFILES = ("automation", "travel", "diario24")
 
 
 def load_environment(blog: str | None = None, project_root: Path = PROJECT_ROOT) -> Path:
     """Charge le fichier d'environnement choisi, en remplaçant les anciennes valeurs."""
     selected_blog = blog if blog is not None else os.getenv("BLOG_ENV", "").strip()
-    if selected_blog not in {"automation", "travel"}:
+    if selected_blog not in BLOG_PROFILES:
+        profiles = ", ".join(BLOG_PROFILES)
         raise ValueError(
-            "Profil de blog manquant ou invalide. Choisissez --blog automation ou --blog travel, "
-            "ou définissez BLOG_ENV sur automation ou travel."
+            f"Profil de blog manquant ou invalide. Choisissez --blog parmi {profiles}, "
+            f"ou définissez BLOG_ENV sur l'un de ces profils."
         )
     env_file = project_root / f".env.{selected_blog}"
     if not env_file.is_file():
@@ -83,6 +85,11 @@ class Settings:
     utm_campaign: str = field(default_factory=lambda: os.getenv("UTM_CAMPAIGN", ""))
     facebook_excluded_page_ids: str = field(
         default_factory=lambda: os.getenv("FACEBOOK_EXCLUDED_PAGE_IDS", "")
+    )
+    # Colonne Google Sheets où écrire « oui » après publication complète.
+    # H par défaut (profils automation/travel); J pour le suivi Diario 24.
+    sheet_shared_column: str = field(
+        default_factory=lambda: os.getenv("GOOGLE_SHEET_SHARED_COLUMN", "").strip().upper() or "H"
     )
 
 

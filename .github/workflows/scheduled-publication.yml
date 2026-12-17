@@ -12,6 +12,7 @@ on:
           - all
           - travel
           - automaintenance
+          - diario24
   schedule:
     - cron: "*/20 * * * *"
 
@@ -45,13 +46,16 @@ jobs:
         env:
           ENV_AUTOMATION: ${{ secrets.ENV_AUTOMATION }}
           ENV_TRAVEL: ${{ secrets.ENV_TRAVEL }}
+          ENV_DIARIO24: ${{ secrets.ENV_DIARIO24 }}
           FACEBOOK_PAGES_JSON_AUTOMATION: ${{ secrets.FACEBOOK_PAGES_JSON_AUTOMATION }}
           FACEBOOK_PAGES_JSON_TRAVEL: ${{ secrets.FACEBOOK_PAGES_JSON_TRAVEL }}
+          FACEBOOK_PAGES_JSON_DIARIO24: ${{ secrets.FACEBOOK_PAGES_JSON_DIARIO24 }}
+          GOOGLE_SERVICE_ACCOUNT_JSON_DIARIO24: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON_DIARIO24 }}
         run: |
           set -euo pipefail
           umask 077
 
-          for name in ENV_AUTOMATION ENV_TRAVEL FACEBOOK_PAGES_JSON_AUTOMATION FACEBOOK_PAGES_JSON_TRAVEL; do
+          for name in ENV_AUTOMATION ENV_TRAVEL ENV_DIARIO24 FACEBOOK_PAGES_JSON_AUTOMATION FACEBOOK_PAGES_JSON_TRAVEL FACEBOOK_PAGES_JSON_DIARIO24 GOOGLE_SERVICE_ACCOUNT_JSON_DIARIO24; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Le secret GitHub $name doit être configuré."
               exit 1
@@ -60,10 +64,14 @@ jobs:
 
           printf '%s' "$ENV_AUTOMATION" > .env.automation
           printf '%s' "$ENV_TRAVEL" > .env.travel
+          printf '%s' "$ENV_DIARIO24" > .env.diario24
           printf '%s' "$FACEBOOK_PAGES_JSON_AUTOMATION" > facebook_pages.automation.json
           printf '%s' "$FACEBOOK_PAGES_JSON_TRAVEL" > facebook_pages.travel.json
+          printf '%s' "$FACEBOOK_PAGES_JSON_DIARIO24" > facebook_pages.diario24.json
+          printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON_DIARIO24" > service_account.diario24.json
 
-          python -c 'import json; from pathlib import Path; [json.loads(Path(path).read_text(encoding="utf-8-sig")) for path in ("facebook_pages.automation.json", "facebook_pages.travel.json")]'
+          python -c 'import json; from pathlib import Path; [json.loads(Path(path).read_text(encoding="utf-8-sig")) for path in ("facebook_pages.automation.json", "facebook_pages.travel.json", "facebook_pages.diario24.json", "service_account.diario24.json")]'
+          python -c 'import json; from pathlib import Path; data=json.loads(Path("service_account.diario24.json").read_text(encoding="utf-8-sig")); missing=sorted({"type","client_email","private_key","token_uri"} - set(data)); assert not missing, f"compte de service invalide, champs manquants: {missing}"; assert data.get("type") == "service_account", "type service_account attendu"'
 
       - name: Publish selected blogs
         shell: bash
@@ -74,13 +82,16 @@ jobs:
 
           case "$BLOG_SELECTION" in
             all)
-              blogs=(automation travel)
+              blogs=(automation travel diario24)
               ;;
             travel)
               blogs=(travel)
               ;;
             automaintenance)
               blogs=(automation)
+              ;;
+            diario24)
+              blogs=(diario24)
               ;;
             *)
               echo "::error::Sélection de blog invalide : $BLOG_SELECTION"
@@ -105,4 +116,4 @@ jobs:
 
       - name: Remove materialized secrets
         if: always()
-        run: rm -f .env.automation .env.travel facebook_pages.automation.json facebook_pages.travel.json
+        run: rm -f .env.automation .env.travel .env.diario24 facebook_pages.automation.json facebook_pages.travel.json facebook_pages.diario24.json service_account.diario24.json

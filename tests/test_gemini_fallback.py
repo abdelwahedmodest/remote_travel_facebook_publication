@@ -91,6 +91,21 @@ class GeminiFallbackTests(unittest.TestCase):
         self.assertIn("What Zanzibar Can Teach Us About Travel", prompt)
         self.assertIn("Everyday benefits of travel", prompt)
 
+    def test_user_prompt_uses_diario24_template(self):
+        settings = Settings(blog_name="Diario Digital 24")
+
+        prompt = gemini_module._build_user_prompt(
+            settings,
+            "El auge de la autoedición en España",
+            "Cultura",
+            "diario24",
+        )
+
+        self.assertIn("publicación de Facebook", prompt)
+        self.assertIn("El auge de la autoedición en España", prompt)
+        self.assertIn("Enfoque editorial: Cultura", prompt)
+        self.assertIn("español", prompt.lower())
+
     def test_custom_prompt_substitutes_article_and_profile_placeholders(self):
         settings = Settings(
             blog_name="Travel",
@@ -320,6 +335,54 @@ class GeminiFallbackTests(unittest.TestCase):
                 )
                 self.assertIs(result, expected)
                 self.assertEqual(client.models.called_models, ["primary", "fallback"])
+
+    def test_daily_quota_models_are_not_retried_in_later_passes(self):
+        daily_error = errors.ClientError(
+            429,
+            {
+                "error": {
+                    "code": 429,
+                    "message": (
+                        "Quota exceeded for metric: "
+                        "generativelanguage.googleapis.com/generate_content_free_tier_requests, "
+                        "description: Generate content requests per day limit exceeded on Free Tier. "
+                        "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier, "
+                        "retryDelay: 62317s"
+                    ),
+                    "status": "RESOURCE_EXHAUSTED",
+                }
+            },
+        )
+        client = SimpleNamespace(models=FakeModels([daily_error, daily_error]))
+
+        with patch.object(gemini_module.time, "sleep") as sleep:
+            with self.assertRaises(errors.ClientError):
+                gemini_module._generate_with_fallback(
+                    client,
+                    None,
+                    "prompt",
+                    ["primary", "fallback"],
+                    self.sdk,
+                )
+
+        self.assertEqual(client.models.called_models, ["primary", "fallback"])
+        sleep.assert_not_called()
+
+    def test_daily_quota_detection_uses_per_day_and_long_retry_delay(self):
+        per_day = errors.ClientError(
+            429,
+            {"error": {"message": "RESOURCE_EXHAUSTED: requests per day limit exceeded"}},
+        )
+        long_delay = errors.ClientError(
+            429, {"error": {"message": "RESOURCE_EXHAUSTED. retryDelay: 7200s"}}
+        )
+        short_delay = errors.ClientError(
+            429, {"error": {"message": "RESOURCE_EXHAUSTED. retryDelay: 5s"}}
+        )
+
+        self.assertTrue(gemini_module._is_daily_quota_error(per_day))
+        self.assertTrue(gemini_module._is_daily_quota_error(long_delay))
+        self.assertFalse(gemini_module._is_daily_quota_error(short_delay))
 
     def test_exhausted_passes_use_progressive_delays_then_raise(self):
         client = SimpleNamespace(

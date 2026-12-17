@@ -13,6 +13,7 @@ import json
 import sys
 # La configuration commune charge .env et gère le logger principal.
 from modules.common import (
+    BLOG_PROFILES,
     Settings,
     get_logger,
     load_environment,
@@ -263,7 +264,7 @@ def run_pipeline(
         mock=mock,
     )
     # La dernière progression confirme l'écriture du marqueur « oui ».
-    completed("07", "colonne H mise à jour")
+    completed("07", "colonne de suivi mise à jour")
     # Le résumé évite d'inclure le jeton, le binaire ou des valeurs inutiles.
     return {
         "status": "mock_completed" if mock else "completed",
@@ -281,7 +282,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Lance le pipeline de publication Facebook.")
     parser.add_argument(
         "--blog",
-        choices=("automation", "travel"),
+        choices=BLOG_PROFILES,
         help="Profil à charger depuis .env.<blog> (prioritaire sur BLOG_ENV).",
     )
     # Cette option permet de tester une étape par son numéro ou son nom de fichier.

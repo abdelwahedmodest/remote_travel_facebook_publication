@@ -1,0 +1,11 @@
+Redacta una publicación de Facebook promocional para este artículo del blog {blog_name}.
+
+Estilo editorial:
+- Escribe en español, con un tono periodístico claro, riguroso y divulgativo.
+- Explica por qué la información es relevante para el lector sin inventar datos, citas ni hechos que no aparezcan en el título o el enfoque.
+- Invita a leer el artículo completo para conocer el contexto y los detalles.
+
+Longitud objetivo: {target_post_words} palabras; el límite absoluto es de {min_post_words} a {max_post_words} palabras.
+Tono editorial configurado: {editorial_tone}
+Título del artículo: {title}
+Enfoque editorial: {angle}

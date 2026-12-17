@@ -5,6 +5,7 @@ from __future__ import annotations
 
 # Les types dict et list décrivent les lignes filtrées sans dépendance de modèle externe.
 from typing import Any
+import os
 # Les utilitaires communs fournissent configuration, journalisation et client Google.
 from modules.common import Settings, build_google_sheets_service, get_logger, require_config_value
 
@@ -21,6 +22,66 @@ COLUMN_NAMES = (
     "Published URL",
     "PartageFB",
 )
+# Colonnes du classeur publication_automatique_diario24 (A à J).
+DIARIO24_COLUMN_NAMES = (
+    "date",
+    "jour",
+    "rubrique",
+    "nom_article",
+    "slug",
+    "published_url",
+    "image_url",
+    "modele_gemini",
+    "statut_publication",
+    "facebook_partage",
+)
+
+
+def _diario24_indexes(header_row: list[Any]) -> dict[str, int]:
+    headers = [str(value).strip() for value in header_row]
+    missing = [name for name in DIARIO24_COLUMN_NAMES if name not in headers]
+    if missing:
+        raise ValueError(
+            "En-têtes Google Sheets Diario 24 inattendus; colonnes manquantes : "
+            + ", ".join(missing)
+        )
+    return {name: headers.index(name) for name in DIARIO24_COLUMN_NAMES}
+
+
+def _diario24_candidates(rows: list[list[Any]]) -> list[dict[str, Any]]:
+    """Sélectionne les lignes Diario 24 publiées et pas encore partagées."""
+    if not rows:
+        return []
+    indexes = _diario24_indexes(rows[0])
+    candidates: list[dict[str, Any]] = []
+    for row_number, values in enumerate(rows[1:], start=2):
+        status = _cell(values, indexes["statut_publication"]).strip().casefold()
+        if status not in {"published", "publié", "publie"}:
+            continue
+        if not _cell(values, indexes["published_url"]).strip():
+            continue
+        if _cell(values, indexes["facebook_partage"]).strip().casefold() == "oui":
+            continue
+        rubrique = _cell(values, indexes["rubrique"]).strip()
+        candidates.append(
+            {
+                "date": _cell(values, indexes["date"]),
+                "jour": _cell(values, indexes["jour"]),
+                "rubrique": rubrique,
+                "Article title": _cell(values, indexes["nom_article"]),
+                "Suggested article angle": rubrique,
+                "Destination / geographic focus": rubrique,
+                "Editorial theme": rubrique,
+                "Status": _cell(values, indexes["statut_publication"]),
+                "Published URL": _cell(values, indexes["published_url"]),
+                "PartageFB": _cell(values, indexes["facebook_partage"]),
+                "slug": _cell(values, indexes["slug"]),
+                "image_url": _cell(values, indexes["image_url"]),
+                "modele_gemini": _cell(values, indexes["modele_gemini"]),
+                "__ROW_NUMBER__": row_number,
+            }
+        )
+    return candidates
 
 
 # Cette fonction normalise une cellule manquante en chaîne vide.
@@ -67,6 +128,11 @@ def filter_rows(settings: Settings | None = None, mock: bool = False) -> list[di
     ).execute()
     # Les lignes sans contenu renvoyées par Google sont remplacées par une liste vide.
     rows = response.get("values", [])
+    # Le classeur Diario 24 utilise ses propres colonnes A à J et le statut « published ».
+    if os.getenv("BLOG_ENV", "").strip().lower() == "diario24":
+        selected = _diario24_candidates(rows)[:1]
+        logger.info("%s ligne(s) admissible(s) retenue(s) pour Diario 24.", len(selected))
+        return selected
     # La première ligne contient les en-têtes et ne doit pas être évaluée comme un article.
     data_rows = rows[1:]
     # L'énumération commence à la ligne 2 pour conserver le numéro réel dans Sheets.

@@ -1,3 +1,4 @@
+from importlib import import_module
 import os
 from pathlib import Path
 import tempfile
@@ -90,6 +91,110 @@ class EnvironmentProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "GOOGLE_SPREADSHEET_ID"):
                 validate_startup_settings(Settings())
+
+    def test_diario24_profile_can_be_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".env.diario24").write_text(
+                "BLOG_NAME=Diario Digital 24\n", encoding="utf-8"
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                selected = load_environment("diario24", root)
+                self.assertEqual(selected, root / ".env.diario24")
+                self.assertEqual(Settings().blog_name, "Diario Digital 24")
+
+    def test_shared_column_defaults_to_h_and_accepts_j(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(Settings().sheet_shared_column, "H")
+        with patch.dict(
+            os.environ, {"GOOGLE_SHEET_SHARED_COLUMN": " j "}, clear=True
+        ):
+            self.assertEqual(Settings().sheet_shared_column, "J")
+
+    def test_diario24_filter_reads_ten_column_sheet(self):
+        module = import_module("modules.01_filter_sheets_rows")
+        rows = [
+            [
+                "date",
+                "jour",
+                "rubrique",
+                "nom_article",
+                "slug",
+                "published_url",
+                "image_url",
+                "modele_gemini",
+                "statut_publication",
+                "facebook_partage",
+            ],
+            [
+                "2026-12-17",
+                "friday",
+                "Cultura",
+                "Título uno",
+                "slug-1",
+                "https://example.com/1",
+                "https://images.example/1.jpg",
+                "gemini-3.6-flash",
+                "published",
+                "",
+            ],
+            [
+                "2026-12-17",
+                "friday",
+                "Cultura",
+                "Título dos",
+                "slug-2",
+                "https://example.com/2",
+                "https://images.example/2.jpg",
+                "gemini-3.6-flash",
+                "published",
+                "oui",
+            ],
+            [
+                "2026-12-17",
+                "friday",
+                "Cultura",
+                "Título tres",
+                "slug-3",
+                "",
+                "https://images.example/3.jpg",
+                "gemini-3.6-flash",
+                "published",
+                "",
+            ],
+            [
+                "2026-12-17",
+                "friday",
+                "Cultura",
+                "Título cuatro",
+                "slug-4",
+                "https://example.com/4",
+                "https://images.example/4.jpg",
+                "gemini-3.6-flash",
+                "draft",
+                "",
+            ],
+        ]
+
+        candidates = module._diario24_candidates(rows)
+
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["Article title"], "Título uno")
+        self.assertEqual(candidate["Suggested article angle"], "Cultura")
+        self.assertEqual(candidate["Destination / geographic focus"], "Cultura")
+        self.assertEqual(candidate["Published URL"], "https://example.com/1")
+        self.assertEqual(candidate["PartageFB"], "")
+        self.assertEqual(candidate["__ROW_NUMBER__"], 2)
+
+    def test_update_sheets_row_uses_configured_shared_column(self):
+        module = import_module("modules.07_update_sheets_row")
+
+        result = module.update_sheets_row(
+            2, Settings(sheet_shared_column="J"), mock=True
+        )
+
+        self.assertEqual(result, {"row_number": 2, "column": "J", "value": "oui"})
 
 
 if __name__ == "__main__":
