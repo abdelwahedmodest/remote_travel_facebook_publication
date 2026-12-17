@@ -61,6 +61,7 @@ FIELD_DEFS = {
     "FACEBOOK_PAGE_ACCESS_TOKEN": ("Jeton d’accès de la Page principale", "secret", "", True),
     "FACEBOOK_GRAPH_API_VERSION": ("Version Graph API (publication)", "text", "v22.0", False),
     "FACEBOOK_OTHER_PAGES_DELAY_SECONDS": ("Pause entre Pages secondaires (secondes)", "number", "2", False),
+    "FACEBOOK_TARGET_PAGE_IDS": ("IDs des Pages secondaires ciblées (virgules)", "text", "", False),
     "FACEBOOK_PAGES_FILE": ("Fichier JSON des Pages secondaires", "file", "", False),
     "CRON_INTERVAL_MINUTES": ("Intervalle du planificateur (minutes)", "number", "20", False),
     "FACEBOOK_USER_ACCESS_TOKEN": ("Jeton utilisateur Facebook", "secret", "", True),
@@ -101,6 +102,7 @@ TAB_FIELDS = {
     "modules/06_publish_other_facebook_pages.py": [
         "FACEBOOK_GRAPH_API_VERSION",
         "FACEBOOK_OTHER_PAGES_DELAY_SECONDS",
+        "FACEBOOK_TARGET_PAGE_IDS",
         "FACEBOOK_PAGES_FILE",
     ],
     "modules/07_update_sheets_row.py": ["GOOGLE_SHEET_SHARED_COLUMN"],

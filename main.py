@@ -173,6 +173,7 @@ def run_pipeline(
     pause_between_modules: bool = False,
     skip_other_pages: bool = False,
     custom_prompt: str | None = None,
+    target_pages: str | None = None,
 ) -> dict[str, object]:
     # Les paramètres sont chargés une fois et partagés dans tout le pipeline.
     settings = Settings()
@@ -243,6 +244,7 @@ def run_pipeline(
             photo_file=image_file,
             settings=settings,
             mock=mock,
+            target_page_ids=target_pages,
         )
         completed("06", "publication sur les Pages secondaires traitée")
     if other_publications["failed"]:
@@ -297,6 +299,10 @@ def _parse_args() -> argparse.Namespace:
         help="Désactiver la publication sur les Pages secondaires.",
     )
     parser.add_argument(
+        "--target-pages",
+        help="IDs des Pages secondaires à cibler, séparés par des virgules (vide = toutes).",
+    )
+    parser.add_argument(
         "--prompt-stdin",
         action="store_true",
         help="Lire le prompt Gemini personnalisé depuis l'entrée standard (pipeline complet uniquement).",
@@ -339,6 +345,7 @@ def main() -> int:
             pause_between_modules=args.step_by_step,
             skip_other_pages=args.skip_other_pages,
             custom_prompt=custom_prompt,
+            target_pages=getattr(args, "target_pages", None),
         )
         # Le résumé indique l'état final sans afficher de secrets.
         print(json.dumps(result, ensure_ascii=True, indent=2, default=str))

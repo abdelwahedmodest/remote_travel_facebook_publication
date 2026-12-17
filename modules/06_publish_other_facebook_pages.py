@@ -40,6 +40,7 @@ def publish_other_facebook_pages(
     photo_file: Mapping[str, Any],
     settings: Settings | None = None,
     mock: bool = False,
+    target_page_ids: str | None = None,
 ) -> dict[str, object]:
     if not generated_text.strip() or not published_url.strip():
         raise ValueError("Le texte Facebook et l'URL de l'article sont obligatoires.")
@@ -60,12 +61,24 @@ def publish_other_facebook_pages(
     }
     if settings.facebook_page_id:
         excluded_page_ids.add(str(settings.facebook_page_id))
+    raw_targets = (
+        target_page_ids
+        if target_page_ids is not None
+        else settings.facebook_target_page_ids
+    )
+    target_ids = {
+        page_id.strip()
+        for page_id in raw_targets.split(",")
+        if page_id.strip()
+    }
 
     message = f"{generated_text}\nconsultez le lien :\n{published_url}"
     succeeded: list[dict[str, str]] = []
     failed: list[dict[str, str]] = []
     excluded = 0
+    not_targeted = 0
     attempted = 0
+    seen_page_ids: set[str] = set()
 
     for index, page in enumerate(pages, start=1):
         page_id = ""
@@ -75,9 +88,17 @@ def publish_other_facebook_pages(
                 raise ValueError("L'entrée doit être un objet JSON.")
             page_id = str(page.get("id") or page.get("page_id") or "").strip()
             page_name = str(page.get("name") or page_name).strip()
+            if page_id:
+                seen_page_ids.add(page_id)
             if page_id in excluded_page_ids:
                 excluded += 1
                 logger.info("Page exclue de la publication secondaire (id=%s).", page_id)
+                continue
+            if target_ids and page_id not in target_ids:
+                not_targeted += 1
+                logger.info(
+                    "Page non ciblée ignorée : %s (id=%s).", page_name, page_id
+                )
                 continue
 
             access_token = str(
@@ -119,7 +140,12 @@ def publish_other_facebook_pages(
                 post_id = str(post_id)
 
             succeeded.append({"id": page_id, "name": page_name, "post_id": post_id})
-            logger.info("Publication réussie sur la Page %s (id=%s).", page_name, page_id)
+            logger.info(
+                "Publication réussie sur la Page %s (id=%s, post_id=%s).",
+                page_name,
+                page_id,
+                post_id,
+            )
         except Exception as error:
             failure = {
                 "id": page_id or "inconnu",
@@ -134,16 +160,27 @@ def publish_other_facebook_pages(
                 error,
             )
 
+    missing_targets = sorted(target_ids - seen_page_ids) if target_ids else []
+    if missing_targets:
+        logger.warning(
+            "IDs de Pages ciblés absents du fichier des Pages : %s",
+            ", ".join(missing_targets),
+        )
+
     summary: dict[str, object] = {
         "total": len(pages),
         "excluded": excluded,
+        "not_targeted": not_targeted,
         "succeeded": succeeded,
         "failed": failed,
+        "missing_targets": missing_targets,
     }
     logger.info(
-        "Publications secondaires : %s succès, %s échec(s), %s Page(s) exclue(s).",
+        "Publications secondaires : %s succès, %s échec(s), %s Page(s) exclue(s), "
+        "%s non ciblée(s).",
         len(succeeded),
         len(failed),
         excluded,
+        not_targeted,
     )
     return summary

@@ -186,6 +186,7 @@ class GeminiFallbackTests(unittest.TestCase):
             blog="travel",
             step_by_step=False,
             skip_other_pages=False,
+            target_pages=None,
         )
 
         with (
@@ -202,6 +203,7 @@ class GeminiFallbackTests(unittest.TestCase):
             pause_between_modules=False,
             skip_other_pages=False,
             custom_prompt=custom_prompt,
+            target_pages=None,
         )
 
     def test_retry_prompt_includes_exact_validation_failure(self):

@@ -13,6 +13,16 @@ on:
           - travel
           - automaintenance
           - diario24
+      publish_secondary:
+        description: "Publier sur les Pages Facebook secondaires"
+        type: boolean
+        required: false
+        default: true
+      target_pages:
+        description: "IDs des Pages secondaires ciblées (virgules; vide = toutes)"
+        type: string
+        required: false
+        default: ""
   schedule:
     - cron: "*/20 * * * *"
 
@@ -77,6 +87,8 @@ jobs:
         shell: bash
         env:
           BLOG_SELECTION: ${{ github.event_name == 'schedule' && 'all' || inputs.blog }}
+          PUBLISH_SECONDARY: ${{ github.event_name == 'schedule' && 'true' || inputs.publish_secondary }}
+          TARGET_PAGES: ${{ github.event_name == 'schedule' && '' || inputs.target_pages }}
         run: |
           set -uo pipefail
 
@@ -99,10 +111,20 @@ jobs:
               ;;
           esac
 
+          common_args=()
+          case "${PUBLISH_SECONDARY,,}" in
+            true) ;;
+            *) common_args+=(--skip-other-pages) ;;
+          esac
+          if [ -n "${TARGET_PAGES:-}" ]; then
+            common_args+=(--target-pages "$TARGET_PAGES")
+          fi
+          echo "Pages secondaires : ${PUBLISH_SECONDARY}${TARGET_PAGES:+ (ciblage: $TARGET_PAGES)}"
+
           failed=0
           for blog in "${blogs[@]}"; do
             echo "::group::Publication du blog $blog"
-            if python main.py --blog "$blog"; then
+            if python main.py --blog "$blog" "${common_args[@]}"; then
               echo "Publication terminée pour $blog."
             else
               result=$?

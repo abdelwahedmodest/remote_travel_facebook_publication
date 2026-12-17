@@ -86,6 +86,10 @@ class Settings:
     facebook_excluded_page_ids: str = field(
         default_factory=lambda: os.getenv("FACEBOOK_EXCLUDED_PAGE_IDS", "")
     )
+    # IDs des Pages secondaires à cibler (séparés par des virgules; vide = toutes).
+    facebook_target_page_ids: str = field(
+        default_factory=lambda: os.getenv("FACEBOOK_TARGET_PAGE_IDS", "")
+    )
     # Colonne Google Sheets où écrire « oui » après publication complète.
     # H par défaut (profils automation/travel); J pour le suivi Diario 24.
     sheet_shared_column: str = field(
